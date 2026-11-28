@@ -1,21 +1,21 @@
-# v2.0.37
+# v2.0.38
 
 ### 한국어
-- 지도에 우두머리를 차례로 찾아가는 길을 선으로 그립니다. 다음 우두머리로 가는 길은 밝게 화살표로 보여 주고, 지도 위 '길' 단추로 켜고 끕니다. 모든 던전(35곳)에 넣었습니다. 목록이나 지도에서 단계를 누르면 그 단계로 가는 길이 두껍게 표시됩니다.
-- 여러 우두머리를 묶은 단계(몰파즈와 하자스, 마르두크 블랙풀과 벡투스 등)도 게임의 전투 종료 알림으로 자동 완료됩니다.
-- 우두머리 위치를 고쳤습니다: 들창어금니(스칼로맨스), 와로쉬(검은바위 첨탑 하층), 괴수·제드 룬와처(검은바위 첨탑 상층), 대장 크롬크러쉬(혈투의 전장 북쪽, 슬립킥·크롬크러쉬 지도로), 집정관 발실라스(스트라솔름 정비용 입구, 학살의 광장 문 앞이라 순서도 냉혈한 말레키 다음으로).
-- 지도 위에 있던 층(지역) 선택과 '다음 목표' 단추를 위쪽 던전 이름 옆으로, 방향 표시와 '전체' 단추를 지도 아래로 옮겨 지도를 가리지 않게 했습니다. 위쪽 단추들은 아래 탭과 줄을 맞추고 닫기 단추만 오른쪽 끝에 둡니다.
-- 지도 아래 범례에 체크 상자를 넣어 입구·우두머리·희귀·NPC·퀘스트·층 이동 표시를 종류별로 켜고 끕니다.
-- 지도의 길을 누르면 그 길이 굵게 표시되고, 길에 마우스를 올리면 어느 우두머리로 가는 길인지 보여 줍니다.
-- 경로 목록 맨 위에 입구를 넣었습니다. 누르면 지도에서 입구를 보여 줍니다.
-- 지도의 입구와 층 이동 아이콘을 작게 했습니다.
+- 창 오른쪽 아래 모서리를 끌어 창 크기를 바꿀 수 있습니다. 글자와 그림도 같은 비율로 바뀝니다(60~200%). 설정의 위치 초기화로 원래 크기로 돌아갑니다.
+- 모든 던전의 길을 실제 공략에서 걸은 길대로 다시 그렸습니다. 입구 → 보스 → 층 이동 → 보스 순서로 이어지고, 보스와 싸우며 움직인 자리는 뺐습니다. 길은 보스·물체 표시와 층 이동 표시에 바로 닿고, 지도에 그려지지 않은 바깥 땅을 지나는 구간은 점선으로 보입니다.
+- 19개 던전의 보스 순서를 실제 공략 순서에 맞췄습니다(검은아귀 요새, 마라우돈, 울다만, 줄파락, 검은바위 첨탑 상층 등).
+- 보스를 잡으면 밝은 길과 설명이 다음 목표로 넘어갑니다. 보스를 모두 잡은 지역을 열어도 다음 목표로 가는 길이 보입니다.
+- 다음 목표로 가는 길 위로 점이 흘러가 방향이 한눈에 보이고, 보스마다 길 색을 달리했습니다. 층 이동 화살표는 더 작게 했고, 지도를 작게 줄여도 길이 보입니다.
+- 지도 아래 표시 목록에 "경로" 켜고 끄기를 넣었습니다.
+- 위쪽 던전 선택 칸은 모든 던전에서 같은 크기로 한 줄에 놓이고, 열 때만 넓게 펼쳐집니다.
+- 길이 없는 단계를 골랐을 때 다른 단계의 길이 대신 밝게 보이던 문제를 고쳤습니다.
 
 ### English
-- The map draws the way from boss to boss; the way to the next boss is bright with arrows, and the Path button on the map turns it on or off. Added for all 35 dungeons. Clicking a step in the list or on the map makes the way to it thick.
-- Steps that group several bosses (Morphaz and Hazzas, Marduk Blackpool and Vectus, ...) are also checked off by the game's encounter end.
-- Fixed boss spots: Rattlegore (Scholomance), Warosh (Lower Blackrock Spire), The Beast and Jed Runewatcher (Upper Blackrock Spire), Captain Kromcrush (Dire Maul North, now on the Slip'kik and Kromcrush map), Magistrate Barthilas (Stratholme service side, at the Slaughter Square gate, so he now comes after Maleki the Pallid).
-- The area picker and the 'next objective' button moved from the map to the top, next to the dungeon name; the north mark and the Fit button moved under the map, so nothing covers the map. The top buttons line up with the tabs below them; only the close button stays at the right end.
-- Check boxes in the legend under the map show or hide each kind of mark: entrance, boss, rare, NPC, quest, floor change.
-- Clicking a way on the map makes it thick; hovering it shows which boss it leads to.
-- The route list now starts with the entrance; clicking it shows the entrance on the map.
-- Smaller entrance and floor change icons on the map.
+- Drag the window's bottom-right corner to resize it; text and pictures scale with it (60-200%). Reset positions in the settings brings back the normal size.
+- Every dungeon's path is redrawn from where characters walked in real runs: entrance → boss → floor change → boss, without the moving around during boss fights. Paths now reach the boss/object marks and the floor-change marks, and stretches over outdoor ground the map does not draw are dashed.
+- Boss order in 19 dungeons now follows real runs (Blackmaw Hold, Maraudon, Uldaman, Zul'Farrak, Upper Blackrock Spire and more).
+- After a boss kill, the bright path and the details move on to the next target, also when you open an area whose bosses are all down.
+- Dots flow along the way to the next target so the direction is clear at a glance, and each boss's path has its own colour. Floor-change arrows are smaller, and paths stay visible when the map is zoomed out.
+- The legend under the map has a "Route" switch to show or hide the paths.
+- The dungeon box at the top is the same size for every dungeon and stays on one row; its list opens wide.
+- Picking a step that has no path no longer lights another step's path instead.
