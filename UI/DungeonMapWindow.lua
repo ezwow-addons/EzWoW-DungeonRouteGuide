@@ -16,8 +16,9 @@ local FOOT_H = 14
 -- a header row of its own when that has no room), the north badge and the fit button under the map next to the
 -- legend. One legend row is LEGEND_ROW high; a narrow map wraps it.
 local FLOOR_ROW, FLOOR_MIN, LEGEND_ROW = 24, 170, 18
+local DD_W = 200            -- the dungeon box: one size for every dungeon (its list opens as wide as the map)
 -- entrance / exit door and floor change marks on the map (2026-11-27 user: smaller)
-local DOOR_SIZE, LINK_SIZE = 16, 16
+local DOOR_SIZE, LINK_SIZE = 16, 12         -- floor-change arrows smaller again (2026-11-28 user)
 local MAP_PATH = "Interface\\AddOns\\EzWoW-DungeonRouteGuide\\Maps\\"
 local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
@@ -450,7 +451,10 @@ function DungeonRouteWindow.selectFloor(d, pageKey)
     unitState.page, unitState.pageManual = pageKey, true
     unitState.cardTrash = nil
     if d and (not unitState.selected or DungeonRouteWindow.stepGeo(d, unitState.selected) ~= pageKey) then
-        unitState.selected = DungeonRouteWindow.resolveFirstStepOnPage(d, pageKey)
+        -- a finished step is not picked: the bright way then stays on the next target, which may lead
+        -- through this area (2026-11-28 in game: an area with only finished bosses lit the way to them)
+        local first = DungeonRouteWindow.resolveFirstStepOnPage(d, pageKey)
+        unitState.selected = (first and not ns.IsRouteStepCompleted(d, first)) and first or nil
     end
 end
 
@@ -511,8 +515,8 @@ end
 -----------------------------------------------------------------------------
 -- Build Picker
 -----------------------------------------------------------------------------
--- The list is as wide as the dungeon box above it (2026-11-25, user: make the list the box's width); the box
--- follows the map width. Never under PICKER_MIN_W, so the names still fit when the window is very narrow.
+-- The dungeon box has one size for every dungeon (2026-11-28 user: "모두 이사이즈로 해 콤보 열때만 넓게 하고"); the list
+-- that opens under it is as wide as the map. Never under PICKER_MIN_W, so the names still fit when the window is narrow.
 local PICKER_MIN_W = 200
 function DungeonRouteWindow.pickerWidth(boxWidth)
     local w = tonumber(boxWidth) or 0
@@ -520,7 +524,8 @@ function DungeonRouteWindow.pickerWidth(boxWidth)
 end
 function DungeonRouteWindow.fitPickerWidth()
     if not (picker and dropdown) then return end
-    local w = DungeonRouteWindow.pickerWidth(dropdown:GetWidth())
+    -- 2026-11-28 user: one box size for every dungeon, "콤보 열때만 넓게": the open list is as wide as the map
+    local w = DungeonRouteWindow.pickerWidth(math.max(dropdown:GetWidth(), canvasFrame and canvasFrame:GetWidth() or 0))
     picker:SetWidth(w)
     for _, buttonWidget in ipairs(picker.buttons or {}) do buttonWidget:SetWidth(w - 12) end
 end
@@ -987,15 +992,15 @@ function DungeonRouteWindow.persistPosition()
     if cardLayout and cardLayout:IsShown() then anchorCard() end
 end
 
--- Header buttons. With the list shown they line up with the list's tabs under them (2026-11-27 user): "current"
--- over "route", "path" over "quests", "list" over "prep", each pair one width, then settings; only X stays at the
+-- Header buttons. With the list shown they line up with the list's tabs under them (2026-11-27/28 user): "current"
+-- over "route", "list" over "quests", "settings" over "prep", each pair one width; only X stays at the
 -- window's right end. When the columns do not fit (long words), the buttons line up from the right as before.
 -- Returns the x where the header's button group starts.
 function DungeonRouteWindow.layoutHeaderButtons(w, CW)
     local hb = DungeonRouteWindow.headerButtons
     if not hb then return w - PAD end
-    local close, menuBtn, listBtn, pathBtn, cur = hb[1], hb[2], hb[3], hb[4], hb[5]
-    local cols = { { cur, tabRoute }, { pathBtn, tabQuest }, { listBtn, tabNotes } }
+    local close, menuBtn, listBtn, cur = hb[1], hb[2], hb[3], hb[4]
+    local cols = { { cur, tabRoute }, { listBtn, tabQuest }, { menuBtn, tabNotes } }
     for _, c in ipairs(cols) do
         for _, btn in ipairs(c) do if btn then DungeonRouteWindow.fitButtonWidthToLabel(btn) end end
     end
@@ -1008,8 +1013,8 @@ function DungeonRouteWindow.layoutHeaderButtons(w, CW)
                 DungeonRouteWindow.fullTextWidth(c[2]:GetFontString(), 30))
             sum = sum + need[i]
         end
-        -- the three columns, their two gaps, a gap, settings, a gap, X
-        local budget = (w - PAD) - listLeft - (menuBtn:GetWidth() or 44) - (close:GetWidth() or 22) - 8
+        -- the three columns, their two gaps, a gap, X
+        local budget = (w - PAD) - listLeft - (close:GetWidth() or 22) - 6
         local pad = 14
         while pad > 6 and sum + 3 * pad > budget do pad = pad - 1 end
         if sum + 3 * pad <= budget then
@@ -1017,22 +1022,110 @@ function DungeonRouteWindow.layoutHeaderButtons(w, CW)
             for i = 1, 3 do widths[i] = math.floor(need[i] + pad + 0.5) end
         end
     end
-    cur:ClearAllPoints(); pathBtn:ClearAllPoints(); listBtn:ClearAllPoints(); menuBtn:ClearAllPoints()
+    cur:ClearAllPoints(); listBtn:ClearAllPoints(); menuBtn:ClearAllPoints()
     if widths then
         cur:SetPoint("TOPLEFT", containerFrame, "TOPLEFT", listLeft, -4)
-        pathBtn:SetPoint("LEFT", cur, "RIGHT", 2, 0)
-        listBtn:SetPoint("LEFT", pathBtn, "RIGHT", 2, 0)
+        listBtn:SetPoint("LEFT", cur, "RIGHT", 2, 0)
         menuBtn:SetPoint("LEFT", listBtn, "RIGHT", 2, 0)
         for i, c in ipairs(cols) do c[1]:SetWidth(widths[i]); c[2]:SetWidth(widths[i]) end
         return listLeft
     end
     menuBtn:SetPoint("RIGHT", close, "LEFT", -2, 0)
     listBtn:SetPoint("RIGHT", menuBtn, "LEFT", -2, 0)
-    pathBtn:SetPoint("RIGHT", listBtn, "LEFT", -2, 0)
-    cur:SetPoint("RIGHT", pathBtn, "LEFT", -6, 0)
-    local used = 12
+    cur:SetPoint("RIGHT", listBtn, "LEFT", -6, 0)
+    local used = 10
     for _, btn in ipairs(hb) do used = used + (btn:GetWidth() or 0) end
     return w - PAD - used
+end
+
+-----------------------------------------------------------------------------
+-- Window size by the bottom-right corner (2026-11-28 user: drag the corner; text and pictures grow with it):
+-- dragging sets the window's scale, so the map, list, text and icons all grow or shrink together; the
+-- top-left corner stays where it is. Saved as ns.db.scale; "reset positions" in the settings sets it back.
+-----------------------------------------------------------------------------
+local SCALE_MIN, SCALE_MAX = 0.6, 2.0
+local resizeGrip, resizing
+function DungeonRouteWindow.clampScale(s)
+    s = tonumber(s) or 1
+    if s ~= s then s = 1 end
+    return math.max(SCALE_MIN, math.min(SCALE_MAX, s))
+end
+
+-- The scale that puts the bottom-right corner nearest to the cursor while the top-left corner stays put
+-- (left / top / cursor in UIParent units, w / h the window's own unscaled size); never larger than what
+-- still fits on the screen from there.
+function DungeonRouteWindow.resizeScaleAt(left, top, w, h, cx, cy, screenW, screenH)
+    if not (w and h and w > 0 and h > 0) then return DungeonRouteWindow.clampScale(1) end
+    local dx, dy = cx - left, top - cy
+    local s = (dx * w + dy * h) / (w * w + h * h)
+    if screenW and screenH then s = math.min(s, (screenW - left) / w, top / h) end
+    return DungeonRouteWindow.clampScale(s)
+end
+
+local function gripTooltip(self)
+    GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+    GameTooltip:SetText(L.TIP_RESIZE:format(math.floor((containerFrame:GetScale() or 1) * 100 + 0.5)), 1, 1, 1, 1, true)
+    GameTooltip:Show()
+end
+
+function DungeonRouteWindow.resizeTick()
+    if not resizing or not containerFrame then return end
+    local ui = UIParent:GetEffectiveScale()
+    local cx, cy = GetCursorPosition()
+    if not (cx and cy and ui and ui > 0) then return end
+    local s = DungeonRouteWindow.resizeScaleAt(resizing.left, resizing.top, containerFrame:GetWidth(), containerFrame:GetHeight(),
+        cx / ui, cy / ui, UIParent:GetWidth(), UIParent:GetHeight())
+    if math.abs(s - (containerFrame:GetScale() or 1)) < 0.005 then return end
+    containerFrame:SetScale(s)
+    containerFrame:ClearAllPoints()
+    containerFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", resizing.left / s, resizing.top / s)
+    ns.db.scale = s
+    if GameTooltip:IsOwned(resizeGrip) then gripTooltip(resizeGrip) end
+end
+
+function DungeonRouteWindow.beginResize()
+    if not containerFrame or ns.db.locked then return end
+    local s = containerFrame:GetScale() or 1
+    local left, top = containerFrame:GetLeft(), containerFrame:GetTop()
+    if not (left and top) then return end
+    if picker then picker:Hide() end
+    if floorList then floorList:Hide() end
+    resizing = { left = left * s, top = top * s }
+    resizeGrip:SetScript("OnUpdate", DungeonRouteWindow.resizeTick)
+end
+
+function DungeonRouteWindow.endResize()
+    if not resizing then return end
+    resizing = nil
+    resizeGrip:SetScript("OnUpdate", nil)
+    DungeonRouteWindow.persistPosition()
+    -- text widths measured at the old scale no longer fit (in game 11-28: the list's area tags cut to "지..."):
+    -- everything is measured and laid out again at the new one
+    containerFrame.layoutSig = nil
+    DungeonRouteWindow.layoutWindowRegions()
+    if ns.OnLanguageChanged then ns.OnLanguageChanged() else ns.RefreshMap() end
+end
+
+function DungeonRouteWindow.buildResizeGrip()
+    resizeGrip = CreateFrame("Button", nil, containerFrame)
+    resizeGrip:SetSize(16, 16)
+    resizeGrip:SetPoint("BOTTOMRIGHT", -2, 2)
+    resizeGrip:SetFrameLevel(containerFrame:GetFrameLevel() + 30)
+    resizeGrip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    resizeGrip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    resizeGrip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    resizeGrip:SetScript("OnMouseDown", function(_, button) if button == "LeftButton" then DungeonRouteWindow.beginResize() end end)
+    resizeGrip:SetScript("OnMouseUp", function() DungeonRouteWindow.endResize() end)
+    resizeGrip:SetScript("OnHide", function() DungeonRouteWindow.endResize() end)
+    resizeGrip:SetScript("OnEnter", gripTooltip)
+    resizeGrip:SetScript("OnLeave", GameTooltip_Hide)
+    resizeGrip:SetShown(not ns.db.locked)
+end
+
+-- the settings' "reset positions": normal size again
+function ns.ResetMapWindowScale()
+    ns.db.scale = 1
+    if containerFrame then containerFrame:SetScale(1) end
 end
 
 function DungeonRouteWindow.layoutWindowRegions()
@@ -1041,20 +1134,18 @@ function DungeonRouteWindow.layoutWindowRegions()
     local entryValue = DungeonRouteWindow.viewOf(d and DungeonRouteWindow.resolveCurrentPage(d))
     local CW = math.floor(StyleService * entryValue[3] / entryValue[4] + 0.5)
     local w = math.max(360, PAD + CW + PAD + (ns.db.showList and LISTW or 0))
-    -- the dungeon picker spans the map width, but never runs under the header buttons; a dungeon with several
-    -- areas puts the floor picker right beside it, or on a header row of its own when the header has no room
+    -- the dungeon box has one size for every dungeon (DD_W; 2026-11-28 user), never running under the header buttons;
+    -- a dungeon with several areas puts the area box and the next-objective tag right beside it on the same row
+    -- ("한줄로"): when the row is tight they use their short forms (plotFloors)
     local floors = d and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) >= 2
     local floorRow, floorRoom = false, 0
     local headerLeft = DungeonRouteWindow.layoutHeaderButtons(w, CW)
     if dropdown and DungeonRouteWindow.headerButtons then
         local room = headerLeft - 4 - PAD
-        local ddW = math.max(120, math.min(CW, room))
+        local ddW = math.max(120, math.min(DD_W, room - (floors and 104 or 0)))
         if floors then
             if titleStr then titleStr:SetText(DungeonRouteWindow.titleText(d)) end
-            local want = math.floor(math.max(120, math.min(220, DungeonRouteWindow.fullTextWidth(titleStr, 140) + 34)))
-            want = math.min(want, ddW)
-            if room - want - 4 >= FLOOR_MIN then ddW, floorRoom = want, room - want - 4
-            else floorRow, floorRoom = true, w - PAD - PAD end
+            floorRoom = math.max(100, room - ddW - 4)
         end
         dropdown:SetWidth(ddW)
         if picker and picker:IsShown() then DungeonRouteWindow.fitPickerWidth() end
@@ -1083,7 +1174,7 @@ end
 -- fit button follow at the right end; on a narrow map the items wrap to another row. A selected step stays shown.
 -----------------------------------------------------------------------------
 local legendItems = {}
-local LEGEND_KEYS = { "entrance", "boss", "rare", "npc", "quest", "link" }
+local LEGEND_KEYS = { "entrance", "boss", "rare", "npc", "quest", "link", "path" }
 
 function DungeonRouteWindow.hiddenMarks()
     local hidden = ns.db and ns.db.hiddenMarks
@@ -1094,20 +1185,34 @@ function DungeonRouteWindow.hiddenMarks()
     return hidden
 end
 
-function DungeonRouteWindow.markKindShown(key) return not DungeonRouteWindow.hiddenMarks()[key] end
+function DungeonRouteWindow.markKindShown(key)
+    if key == "path" then return not (ns.db and ns.db.showPath == false) end
+    return not DungeonRouteWindow.hiddenMarks()[key]
+end
 
-function DungeonRouteWindow.syncLegend()
+function DungeonRouteWindow.syncLegend(d)
+    d = d or (unitState and unitState.viewed)
     for _, it in ipairs(legendItems) do
         local on = DungeonRouteWindow.markKindShown(it.key)
         it.check:SetShown(on)
-        it.dot:SetAlpha(on and 1 or 0.35)
-        it.fs:SetAlpha(on and 1 or 0.45)
+        if it.key == "path" then
+            local has = (not d) or (ns.RoutePaths and ns.RoutePaths[d.key]) and true or false
+            it.dot:SetAlpha(has and (on and 1 or 0.35) or 0.25)
+            it.fs:SetAlpha(has and (on and 1 or 0.45) or 0.35)
+        else
+            it.dot:SetAlpha(on and 1 or 0.35)
+            it.fs:SetAlpha(on and 1 or 0.45)
+        end
     end
 end
 
 function DungeonRouteWindow.toggleMarkKind(key)
-    local hidden = DungeonRouteWindow.hiddenMarks()
-    hidden[key] = (not hidden[key]) or nil
+    if key == "path" then
+        if ns.db then ns.db.showPath = not (ns.db.showPath ~= false) end
+    else
+        local hidden = DungeonRouteWindow.hiddenMarks()
+        hidden[key] = (not hidden[key]) or nil
+    end
     DungeonRouteWindow.syncLegend()
     ns.RefreshMap(true)
 end
@@ -1158,17 +1263,22 @@ function DungeonRouteWindow.buildLegend()
         it.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
         it.check:SetSize(16, 16); it.check:SetPoint("CENTER", it.edge, "CENTER", 1, 1)
         local dot = it:CreateTexture(nil, "ARTWORK")
-        dot:SetSize(14, 14); dot:SetPoint("LEFT", 15, 0)
-        local names = (lookupKey == "entrance" and DOOR_ATLAS) or (lookupKey == "link" and LINK_ATLAS) or { MARK_ATLAS[lookupKey] }
-        local okIcon = false
-        for _, name in ipairs(names) do
-            if DungeonRouteWindow.setMarkAtlas(dot, name) then okIcon = true; break end
-        end
-        if not okIcon then
-            dot:Hide()
-            dot = DungeonRouteWindow.applyCircularMask(it, "ARTWORK", 9)
-            dot:ClearAllPoints(); dot:SetPoint("LEFT", 17, 0)
-            dot:SetVertexColor(CAT[lookupKey][1], CAT[lookupKey][2], CAT[lookupKey][3], 1)
+        if lookupKey == "path" then
+            dot:SetSize(12, 3); dot:SetPoint("LEFT", 16, 0)
+            dot:SetColorTexture(1, 0.84, 0.25, 1)
+        else
+            dot:SetSize(14, 14); dot:SetPoint("LEFT", 15, 0)
+            local names = (lookupKey == "entrance" and DOOR_ATLAS) or (lookupKey == "link" and LINK_ATLAS) or { MARK_ATLAS[lookupKey] }
+            local okIcon = false
+            for _, name in ipairs(names) do
+                if DungeonRouteWindow.setMarkAtlas(dot, name) then okIcon = true; break end
+            end
+            if not okIcon then
+                dot:Hide()
+                dot = DungeonRouteWindow.applyCircularMask(it, "ARTWORK", 9)
+                dot:ClearAllPoints(); dot:SetPoint("LEFT", 17, 0)
+                dot:SetVertexColor(CAT[lookupKey][1], CAT[lookupKey][2], CAT[lookupKey][3], 1)
+            end
         end
         it.dot = dot
         it.fs = it:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
@@ -1178,7 +1288,15 @@ function DungeonRouteWindow.buildLegend()
         it:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:SetText(L["LEG_" .. self.key:upper()], 1, 1, 1)
-            GameTooltip:AddLine(L.LEGEND_TOGGLE_TIP, 0.8, 0.8, 0.8, true)
+            if self.key == "path" then
+                GameTooltip:AddLine(L.TIP_PATH, 0.8, 0.8, 0.8, true)
+                local d = unitState and unitState.viewed
+                if d and not (ns.RoutePaths and ns.RoutePaths[d.key]) then
+                    GameTooltip:AddLine(L.NO_PATH, 0.65, 0.65, 0.65, true)
+                end
+            else
+                GameTooltip:AddLine(L.LEGEND_TOGGLE_TIP, 0.8, 0.8, 0.8, true)
+            end
             GameTooltip:Show()
         end)
         it:SetScript("OnLeave", GameTooltip_Hide)
@@ -1406,6 +1524,8 @@ function DungeonRouteWindow.createPrimaryWidget()
     containerFrame:RegisterForDrag("LeftButton")
     containerFrame:SetScript("OnDragStart", function(self) if not ns.db.locked then self:StartMoving() end end)
     containerFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); DungeonRouteWindow.persistPosition() end)
+    -- the window's own scale first: the saved position is in its scaled coordinates
+    containerFrame:SetScale(DungeonRouteWindow.clampScale(ns.db.scale))
     local coordPos = ns.db.frames.map
     if coordPos then containerFrame:SetPoint(coordPos[1], UIParent, coordPos[2], coordPos[3], coordPos[4]) else containerFrame:SetPoint("CENTER", 200, 40) end
 
@@ -1427,29 +1547,15 @@ function DungeonRouteWindow.createPrimaryWidget()
             picker:Hide(); ns.RefreshMap()
         end
     end)
-    -- the way from boss to boss drawn on the map (Data/RoutePaths.lua); on by default
-    local pathBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_PATH, 34, function()
-        local d = unitState.viewed
-        if d and not (ns.RoutePaths and ns.RoutePaths[d.key]) then return L.TIP_PATH .. "\n|cffaaaaaa" .. L.NO_PATH .. "|r" end
-        return L.TIP_PATH
-    end, function()
-        ns.db.showPath = not (ns.db.showPath ~= false)
-        DungeonRouteWindow.syncPathButton()
-        ns.RefreshMap(true)
-    end)
-    pathBtn:SetPoint("RIGHT", listBtn, "LEFT", -2, 0)
-    DungeonRouteWindow.pathBtn = pathBtn
-    currentBtn:SetPoint("RIGHT", pathBtn, "LEFT", -6, 0)
+    currentBtn:SetPoint("RIGHT", listBtn, "LEFT", -6, 0)
     ns.GetLocalizedEntryField(menuBtn, "BTN_MENU"); ns.GetLocalizedEntryField(listBtn, "BTN_LIST"); ns.GetLocalizedEntryField(currentBtn, "BTN_CURRENT")
-    ns.GetLocalizedEntryField(pathBtn, "BTN_PATH")
     DungeonRouteWindow.shrinkFontStringToFit(menuBtn, 40, 72); DungeonRouteWindow.shrinkFontStringToFit(listBtn, 36, 64); DungeonRouteWindow.shrinkFontStringToFit(currentBtn, 52, 96)
-    DungeonRouteWindow.shrinkFontStringToFit(pathBtn, 30, 64)
     
     local titleBtn = CreateFrame("Button", nil, containerFrame, "BackdropTemplate")
     dropdown = titleBtn
     titleBtn:SetPoint("TOPLEFT", PAD, -4)
     titleBtn:SetSize(200, 20)          -- width follows the map (layoutWindowRegions)
-    DungeonRouteWindow.headerButtons = { close, menuBtn, listBtn, pathBtn, currentBtn }
+    DungeonRouteWindow.headerButtons = { close, menuBtn, listBtn, currentBtn }
     if titleBtn.SetBackdrop then
         titleBtn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         titleBtn:SetBackdropColor(0.114, 0.157, 0.192, 0.94)
@@ -1559,6 +1665,7 @@ function DungeonRouteWindow.createPrimaryWidget()
     footerRegion:SetPoint("BOTTOMRIGHT", -PAD, 4)
     footerRegion:SetJustifyH("LEFT")
     if footerRegion.SetWordWrap then footerRegion:SetWordWrap(false) end
+    DungeonRouteWindow.buildResizeGrip()
 
     itemList = CreateFrame("Frame", nil, containerFrame)
     itemList:SetPoint("TOPLEFT", canvasFrame, "TOPRIGHT", PAD, 0)
@@ -2242,18 +2349,73 @@ end
 -- direction marks, later legs are softer. Drawn under the step marks; the header button "Path" hides it.
 -----------------------------------------------------------------------------
 local pathLines = {}
+local MIN_SEG_PX = 2        -- route line pieces shorter than this on screen are merged with the next one
+local DASH_ON, DASH_OFF = 6, 4   -- screen px of a dash and of the space after it (ground the map does not draw)
 -- the drawn pieces in canvas px for the mouse: { x0, y0, x1, y1, step index }, pathHits.n in use
 local pathHits = { n = 0 }
 local PATH_HIT_PX = 7
 local pathHoverIndex
 local PATH_GOLD, PATH_DONE = { 1.0, 0.84, 0.30 }, { 0.55, 0.55, 0.55 }
-local CHEVRON_GAP, CHEVRON_LEN = 42, 6
-local CHEVRON_COS, CHEVRON_SIN = 0.766, 0.643      -- the arrow wings turn 40 degrees off the line
+-- one colour per leg (2026-11-28 user: walked lines overlap, give every way its own colour); by the step's place in
+-- the route, so neighbouring legs always differ and a leg keeps its colour on every page
+local PATH_COLORS = {
+    PATH_GOLD,
+    { 0.35, 0.85, 1.00 },
+    { 1.00, 0.45, 0.80 },
+    { 0.55, 1.00, 0.40 },
+    { 1.00, 0.58, 0.25 },
+    { 0.70, 0.55, 1.00 },
+    { 0.30, 1.00, 0.80 },
+    { 1.00, 0.40, 0.40 },
+}
+function DungeonRouteWindow.pathColor(stepIndex)
+    return PATH_COLORS[((stepIndex or 1) - 1) % #PATH_COLORS + 1]
+end
 
 function DungeonRouteWindow.pathLine(n)
     local ln = pathLines[n]
     if not ln then ln = overlay:CreateLine(nil, "BACKGROUND"); pathLines[n] = ln end
     return ln
+end
+
+-- dots flow along the way to the next step (2026-11-28 user: "an effect toward where you go"; "a dot appears at the
+-- start and runs to the end"; then "every 3 s, faster"). plotPath keeps that way's screen pieces in pathFlow; a light ticker
+-- moves the dots along them.
+local pathDots, pathFlow, pathFlowDriver = {}, nil, nil
+local FLOW_SPEED, FLOW_EVERY, FLOW_MAX = 90, 3.0, 80      -- screen px per second, a new dot every 3 s (user), dots at most
+
+function DungeonRouteWindow.pathDot(n)
+    local dot = pathDots[n]
+    if not dot then
+        dot = { back = DungeonRouteWindow.applyCircularMask(overlay, "BACKGROUND", 9, 4),
+                core = DungeonRouteWindow.applyCircularMask(overlay, "BACKGROUND", 6, 5) }
+        dot.back:SetVertexColor(0, 0, 0, 0.65)
+        pathDots[n] = dot
+    end
+    return dot
+end
+
+function DungeonRouteWindow.placePathFlow()
+    local n, f = 0, pathFlow
+    if f and f.total > 0 then
+        local gap = FLOW_SPEED * FLOW_EVERY
+        local at = ((GetTime and GetTime() or 0) % FLOW_EVERY) * FLOW_SPEED
+        local segs, si = f.segs, 1
+        while at <= f.total and n < FLOW_MAX do
+            while segs[si] and segs[si].cum + segs[si].len < at do si = si + 1 end
+            local s = segs[si]
+            if not s then break end
+            local u = at - s.cum
+            local px, py = s.x0 + s.ux * u, s.y0 + s.uy * u
+            n = n + 1
+            local dot = DungeonRouteWindow.pathDot(n)
+            dot.back:ClearAllPoints(); dot.back:SetPoint("CENTER", canvasFrame, "TOPLEFT", px, py); dot.back:Show()
+            dot.core:ClearAllPoints(); dot.core:SetPoint("CENTER", canvasFrame, "TOPLEFT", px, py)
+            dot.core:SetVertexColor(f.col[1], f.col[2], f.col[3], 1); dot.core:Show()
+            at = at + gap
+        end
+    end
+    for i = n + 1, #pathDots do pathDots[i].back:Hide(); pathDots[i].core:Hide() end
 end
 
 local function clipEdge(p, q, t0, t1)
@@ -2296,6 +2458,9 @@ function DungeonRouteWindow.pathCurrentTo(d, legs, nextIndex, byId)
         for _, leg in ipairs(legs) do
             if leg.to == picked.id then return leg.to, true end
         end
+        -- a picked step with no walked way of its own shows no bright way (2026-11-28 user: picking step 6 lit
+        -- step 1's way); the next target's way would look like the picked one's
+        return nil, true
     end
     local nextStep = nextIndex and d.steps[nextIndex]
     if nextStep then
@@ -2313,6 +2478,7 @@ end
 function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
     local n, nh = 0, 0
     local legs = page and not page.flow and DungeonRouteWindow.pathLegs(d)
+    local flowSegs, flowTotal, flowCol = {}, 0, nil
     if legs then
         local byId = d.stepIndexById
         if not byId then
@@ -2329,13 +2495,36 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                 local done = ns.IsRouteStepCompleted(d, i)
                 local current = leg.to == currentTo and (picked or not done)
                 if current then done = false end
-                local col = done and PATH_DONE or PATH_GOLD
+                local col = done and PATH_DONE or DungeonRouteWindow.pathColor(i)
                 -- finished legs barely show and later ones stay soft, so the way to the next step stands out
-                local alpha = done and 0.22 or (current and 0.95 or 0.4)
+                local alpha = done and 0.22 or (current and 0.95 or 0.55)
                 local width = current and 4 or 2
-                local since = 0      -- screen px along the leg since the last arrow
-                for k = 1, #pts - 3, 2 do
-                    local ax, ay, bx, by = DungeonRouteWindow.clipToView(pts[k], pts[k + 1], pts[k + 2], pts[k + 3])
+                -- points closer than MIN_SEG_PX on screen are merged into the next piece: a line of 1 px steps (a join
+                -- over the floor) drew nothing when zoomed out (2026-11-28 user: "확대하면 보이는데 줄이면 안보이는거")
+                local axp, ayp = pts[1], pts[2]
+                local lastK = #pts - 1
+                -- pieces over ground this map does not draw (an outdoor yard between the buildings of a page made
+                -- from indoor maps) are dashed: walked, but not on this map (2026-11-29 route review)
+                local outSet
+                if type(leg.out) == "table" then
+                    outSet = {}
+                    for _, s in ipairs(leg.out) do outSet[s] = true end
+                end
+                local av = 1
+                for k = 3, lastK, 2 do
+                    local bxp, byp = pts[k], pts[k + 1]
+                    local ddx_, ddy_ = bxp - axp, byp - ayp
+                    if k == lastK or math.sqrt(ddx_ * ddx_ + ddy_ * ddy_) * sc >= MIN_SEG_PX then
+                    local cv = (k + 1) / 2
+                    local dashed = false
+                    if outSet then
+                        for s = av, cv - 1 do
+                            if outSet[s] then dashed = true; break end
+                        end
+                    end
+                    av = cv
+                    local ax, ay, bx, by = DungeonRouteWindow.clipToView(axp, ayp, bxp, byp)
+                    axp, ayp = bxp, byp
                     if ax then
                         local sx0, sy0 = (ax - view[1]) * sc, -(ay - view[2]) * sc
                         local sx1, sy1 = (bx - view[1]) * sc, -(by - view[2]) * sc
@@ -2343,6 +2532,23 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                         local hit = pathHits[nh]
                         if not hit then hit = {}; pathHits[nh] = hit end
                         hit[1], hit[2], hit[3], hit[4], hit[5] = sx0, sy0, sx1, sy1, i
+                        if dashed then
+                            local ddx, ddy = sx1 - sx0, sy1 - sy0
+                            local len = math.sqrt(ddx * ddx + ddy * ddy)
+                            local t0 = 0
+                            while len > 0 and t0 < len do
+                                local t1 = math.min(len, t0 + DASH_ON)
+                                n = n + 1
+                                local ln = DungeonRouteWindow.pathLine(n)
+                                ln:SetDrawLayer("BACKGROUND", 2)
+                                ln:SetThickness(math.max(2, width - 1))
+                                ln:SetColorTexture(col[1], col[2], col[3], alpha)
+                                ln:SetStartPoint("TOPLEFT", canvasFrame, sx0 + ddx * t0 / len, sy0 + ddy * t0 / len)
+                                ln:SetEndPoint("TOPLEFT", canvasFrame, sx0 + ddx * t1 / len, sy0 + ddy * t1 / len)
+                                ln:Show()
+                                t0 = t0 + DASH_ON + DASH_OFF
+                            end
+                        else
                         if not done then
                             n = n + 1
                             local o = DungeonRouteWindow.pathLine(n)
@@ -2361,31 +2567,17 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                         ln:SetStartPoint("TOPLEFT", canvasFrame, sx0, sy0)
                         ln:SetEndPoint("TOPLEFT", canvasFrame, sx1, sy1)
                         ln:Show()
+                        end
                         if current then
                             local ddx, ddy = sx1 - sx0, sy1 - sy0
                             local len = math.sqrt(ddx * ddx + ddy * ddy)
                             if len > 0 then
-                                local ux, uy = ddx / len, ddy / len
-                                local at = CHEVRON_GAP - since
-                                while at <= len do
-                                    local px, py = sx0 + ux * at, sy0 + uy * at
-                                    for side = -1, 1, 2 do
-                                        local s = CHEVRON_SIN * side
-                                        local wx, wy = -(ux * CHEVRON_COS - uy * s), -(ux * s + uy * CHEVRON_COS)
-                                        n = n + 1
-                                        local w = DungeonRouteWindow.pathLine(n)
-                                        w:SetDrawLayer("BACKGROUND", 3)
-                                        w:SetThickness(2)
-                                        w:SetColorTexture(1, 0.96, 0.75, 0.95)
-                                        w:SetStartPoint("TOPLEFT", canvasFrame, px, py)
-                                        w:SetEndPoint("TOPLEFT", canvasFrame, px + wx * CHEVRON_LEN, py + wy * CHEVRON_LEN)
-                                        w:Show()
-                                    end
-                                    at = at + CHEVRON_GAP
-                                end
-                                since = (since + len) % CHEVRON_GAP
+                                flowSegs[#flowSegs + 1] = { x0 = sx0, y0 = sy0, ux = ddx / len, uy = ddy / len, len = len, cum = flowTotal }
+                                flowTotal = flowTotal + len
+                                flowCol = col
                             end
                         end
+                    end
                     end
                 end
             end
@@ -2393,6 +2585,19 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
     end
     for i = n + 1, #pathLines do pathLines[i]:Hide() end
     pathHits.n = nh
+    pathFlow = flowCol and { segs = flowSegs, total = flowTotal,
+                             col = { (flowCol[1] + 1) / 2, (flowCol[2] + 1) / 2, (flowCol[3] + 1) / 2 } } or nil
+    DungeonRouteWindow.placePathFlow()
+    if pathFlow and not pathFlowDriver and CreateFrame then
+        -- moves the dots about 30 times a second while the map is on screen (a hidden window gets no updates)
+        pathFlowDriver = CreateFrame("Frame", nil, overlay)
+        pathFlowDriver:SetScript("OnUpdate", function(self, elapsed)
+            self.wait = (self.wait or 0) - elapsed
+            if self.wait > 0 then return end
+            self.wait = 0.033
+            if pathFlow then DungeonRouteWindow.placePathFlow() end
+        end)
+    end
 end
 
 -- the step whose drawn way runs within PATH_HIT_PX of a canvas point (x right, y down negative); the nearest wins
@@ -2452,16 +2657,73 @@ function DungeonRouteWindow.pathHoverTick()
     end
 end
 
-function DungeonRouteWindow.syncPathButton(d)
-    local btn = DungeonRouteWindow.pathBtn
-    if not btn then return end
-    d = d or unitState.viewed
-    local has = d and ns.RoutePaths and ns.RoutePaths[d.key] and true or false
-    local on = ns.db.showPath ~= false
-    btn:SetAlpha(has and (on and 1 or 0.55) or 0.35)
-    if btn.label then
-        if on then btn.label:SetTextColor(1, 0.84, 0.30, 1) else btn.label:SetTextColor(0.75, 0.75, 0.75, 1) end
+-----------------------------------------------------------------------------
+-- Path check (dev, /ezdg pathcheck [seconds]; 2026-11-28 user: "던전들 경로 다 나오나 봐봐 하나씩 · 층별로 다봐"):
+-- every dungeon's every area in turn on the window, a game screenshot of each, counting the path pieces drawn
+-- there. Then the areas with path data but nothing drawn, and the areas with route steps but no path data;
+-- printed and kept in ns.db.pathCheck (rows: dungeon key, area key and name, steps, legs, pieces drawn).
+-----------------------------------------------------------------------------
+function ns.PathCheck(delay)
+    delay = math.max(1, tonumber(delay) or 2)
+    local jobs = {}
+    for _, d in ipairs(ns.Dungeons or {}) do
+        local pages = DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}
+        for index, p in ipairs(pages) do jobs[#jobs + 1] = { d = d, page = p, index = index } end
+        if #pages == 0 then jobs[#jobs + 1] = { d = d } end
     end
+    local wasPath = ns.db.showPath
+    ns.db.showPath = true
+    local out = { at = time(), rows = {} }
+    ns.db.pathCheck = out
+    local i = 0
+    local function step()
+        i = i + 1
+        local job = jobs[i]
+        if not job then
+            ns.db.showPath = wasPath
+            local bad = 0
+            for _, r in ipairs(out.rows) do
+                if r.problem then bad = bad + 1; ns.Print(r.name .. ": " .. r.problem) end
+            end
+            ns.Print(("path check: %d areas, %d with a problem"):format(#out.rows, bad))
+            ns.RefreshMap()
+            return
+        end
+        local d, page = job.d, job.page
+        ns.ShowMap(d)
+        if page then
+            DungeonRouteWindow.selectFloor(d, page.key)
+            unitState.selected = nil
+            local view = navigation[d.key .. "/" .. page.key]
+            if view then view.zoom = 1 end
+        end
+        ns.RefreshMap()
+        local legs, steps = 0, 0
+        if page then
+            for _, leg in ipairs((ns.RoutePaths and ns.RoutePaths[d.key]) or {}) do
+                if leg.page == page.key then legs = legs + 1 end
+            end
+            for index in ipairs(d.steps or {}) do
+                if DungeonRouteWindow.stepGeo(d, index) == page.key then steps = steps + 1 end
+            end
+        end
+        local drawn = pathHits.n or 0
+        local problem
+        if not page then problem = "no map"
+        elseif unitState.shownPage ~= page.key then problem = "area not shown"
+        elseif legs > 0 and drawn == 0 then problem = "path data but no line drawn"
+        elseif steps > 0 and legs == 0 then problem = "steps but no path data" end
+        local name = translationHelper(d.name) .. " · " .. (page and DungeonRouteWindow.resolvePageName(page, job.index) or "-")
+        out.rows[#out.rows + 1] = { key = d.key, page = page and page.key, name = name, steps = steps, legs = legs,
+            drawn = drawn, problem = problem, shot = date("%H:%M:%S") }
+        C_Timer.After(0.6, function() if type(Screenshot) == "function" then pcall(Screenshot) end end)
+        C_Timer.After(delay, step)
+    end
+    step()
+end
+
+function DungeonRouteWindow.syncPathButton(d)
+    DungeonRouteWindow.syncLegend(d)
 end
 
 function DungeonRouteWindow.dismissMapLayer()
@@ -2471,6 +2733,8 @@ function DungeonRouteWindow.dismissMapLayer()
     for _, resolvedValue in ipairs(portalMarks) do resolvedValue:Hide() end
     for _, matchRef in ipairs(masks) do matchRef.outer:Hide(); matchRef.inner:Hide() end
     for _, ln in ipairs(pathLines) do ln:Hide() end
+    pathFlow = nil
+    for _, dot in ipairs(pathDots) do dot.back:Hide(); dot.core:Hide() end
     pathHits.n = 0
     entranceMark:Hide()
 end
@@ -2669,6 +2933,8 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
     for subIndex = entryKey + 1, #rowWidgets do rowWidgets[subIndex]:Hide() end
     local tgVal = unitState.cardTrash and groups[unitState.cardTrash]
     local floorStep = (multiFloor and unitState.shownPage) and DungeonRouteWindow.resolveFirstStepOnPage(d, unitState.shownPage) or nil
+    -- an area whose steps are all done shows the next target, like its bright way (2026-11-28)
+    if floorStep and nextIndex and ns.IsRouteStepCompleted(d, floorStep) then floorStep = nil end
     local index = unitState.selected or floorStep or nextIndex
     local step = index and d.steps[index]
     tipText:ClearAllPoints()
@@ -2812,6 +3078,7 @@ function ns.RefreshMap(mapOnly)
     if containerFrame.layoutSig ~= sig then containerFrame.layoutSig = sig; DungeonRouteWindow.layoutWindowRegions() end
     local sc = DungeonRouteWindow.calculateCanvasScale()
     titleStr:SetText(DungeonRouteWindow.titleText(d))
+    if resizeGrip then resizeGrip:SetShown(not ns.db.locked) end
     local away = unitState.current ~= nil and unitState.current ~= d
     currentBtn:SetEnabled(away)
     currentBtn:SetAlpha(away and 1 or 0.45)

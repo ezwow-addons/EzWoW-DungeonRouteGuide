@@ -427,6 +427,8 @@ function SettingsDialog.buildConfigWindow()
         ns.db.worldMapAutoAlign = true
         ns.db.showIcon = true
         if ns.SetIconShown then ns.SetIconShown(true) end
+        -- the window's size from its corner too (normal size)
+        if ns.ResetMapWindowScale then ns.ResetMapWindowScale() end
         if ns.GetMapFrame() then
             ns.GetMapFrame():ClearAllPoints()
             ns.GetMapFrame():SetPoint("CENTER", 200, 40)

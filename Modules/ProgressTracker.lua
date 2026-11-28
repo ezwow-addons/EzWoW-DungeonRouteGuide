@@ -24,7 +24,7 @@ ns.DONATE_URL = "https://buymeacoffee.com/qqhrqqhr2"
 
 local DEFAULTS = {
     alpha = 0.9, combatFade = true, combatAlpha = 0.35,
-    mapSize = 380, showList = true, listTab = "route", showPath = true, hiddenMarks = {},
+    mapSize = 380, scale = 1, showList = true, listTab = "route", showPath = true, hiddenMarks = {},
     locked = false, autoOpen = true, hud = true, rareAlert = true, showIcon = true, lang = "auto",
     worldMapPins = true,
     worldMapLabels = false, worldMapLevels = true, worldMapAutoAlign = true, mapKeyInDungeon = true,
@@ -383,6 +383,10 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
                 if stateFlag.kind ~= "rare" and not stateFlag.optional then anchorTarget.done[stateFlag.id] = true end
             end
         end
+        -- a step picked in the list or on the map keeps the bright way; once it is done the way moves on to the
+        -- next target (2026-11-28: after a kill the way still led to the boss just killed)
+        local picked = unitState.selected and dataEntry == unitState.viewed and dataEntry.steps[unitState.selected]
+        if picked and anchorTarget.done[picked.id] then unitState.selected = nil end
         if auto then
             if dataEntry == unitState.current and ns.LearnFloor then ns.LearnFloor(dataEntry, i) end
             local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
@@ -1157,6 +1161,7 @@ SlashCmdList.EZWOWDUNGEONROUTEGUIDE = function(msg)
     elseif cmd == "export" then ns.ShowExport()
     elseif cmd == "donate" or cmd == "support" or cmd == "후원" then ns.ShowDonate()
     elseif cmd == "mapscan" then ns.MapScan()
+    elseif cmd == "pathcheck" then if ns.PathCheck then ns.PathCheck(rest) end
     elseif cmd == "item" then
         
         local entityID = tonumber(rest)
