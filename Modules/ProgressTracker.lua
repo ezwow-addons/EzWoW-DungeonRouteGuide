@@ -26,6 +26,7 @@ local DEFAULTS = {
     alpha = 0.9, combatFade = true, combatAlpha = 0.35,
     mapSize = 380, scale = 1, showList = true, listTab = "route", showPath = true, hiddenMarks = {},
     locked = false, autoOpen = true, hud = true, rareAlert = true, showIcon = true, lang = "auto",
+    autoFloor = false,    -- a map with an all-floors page stays on it (true: follows the floor stood on / the next target's)
     worldMapPins = true,
     worldMapLabels = false, worldMapLevels = true, worldMapAutoAlign = true, mapKeyInDungeon = true,
     mapStyle = "blizzard",
@@ -1118,6 +1119,10 @@ SlashCmdList.EZWOWDUNGEONROUTEGUIDE = function(msg)
         end
         ns.Print(L.OPT_SIZE:format(ns.db.mapSize) .. (" (%d-%d)"):format(ns.MAP_SIZE_MIN, ns.MAP_SIZE_MAX))
     elseif cmd == "auto" then ns.db.autoOpen = not ns.db.autoOpen; ns.Print(L.OPT_AUTO:format(ns.FormatEnabledStateLabel(ns.db.autoOpen)))
+    elseif cmd == "floor" or cmd == "층" then
+        ns.db.autoFloor = not ns.db.autoFloor
+        ns.Print(L.OPT_AUTOFLOOR:format(ns.FormatEnabledStateLabel(ns.db.autoFloor)))
+        ns.RefreshAll()
     elseif cmd == "lang" or cmd == "language" or cmd == "언어" then
         local want = ({
             auto = "auto", ["자동"] = "auto",
@@ -1162,6 +1167,8 @@ SlashCmdList.EZWOWDUNGEONROUTEGUIDE = function(msg)
     elseif cmd == "donate" or cmd == "support" or cmd == "후원" then ns.ShowDonate()
     elseif cmd == "mapscan" then ns.MapScan()
     elseif cmd == "pathcheck" then if ns.PathCheck then ns.PathCheck(rest) end
+    elseif cmd == "stepcheck" then if ns.StepCheck then ns.StepCheck(rest) end
+        ns.RefreshMap(true)
     elseif cmd == "item" then
         
         local entityID = tonumber(rest)

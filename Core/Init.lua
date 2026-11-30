@@ -220,8 +220,127 @@ local function useSharedDungeons(D)
     if ns.ready and ns.RefreshAll then pcall(ns.RefreshAll) end
 end
 
+-- The map a dungeon of several floors opens on: the page that draws every floor, with every boss and the whole
+-- way on it; the floors stay in the floor list as layers (2026-11-29 user: "다겹치게 그리고 레이어층을 선택할수
+-- 있게", "기본 다 겹치게", "추천대로 진행해줘"; first tried as a second list entry "스칼로맨스 (한 장)").
+-- ns.AllFloors[key] = { page = the page whose picture draws every floor, marks = each step's spot on it }
+-- (the spots come from the building's coordinates: tools/dungeon_data, B.to_page(page, B.to_local(step page, pos))).
+-- Scholomance already has a native overview. The other maps use the shared floor frames in Views3D.lua.
+-- offsets[floor page] = where that page's picture lies on the all-floors page (all px = page px + offset; the
+-- pages of one building are cut from one drawing at one scale). A picked floor is shown in the all-floors
+-- page's frame, at its own place, so the map does not jump: only the other floors go
+-- (2026-11-29 user: "레이어 선택하면 전체 기준에서 위치는 그대로고 선택한 레이어만 남는걸로").
+ns.AllFloors = {
+    scholo = { page = "f1", offsets = { f2 = { 70.83, 83.59 }, f3 = { 349.18, 99.57 }, f4 = { 3.31, 67.86 } }, marks = {
+        s1 = { 220.2, 13.8 }, s2 = { 262.1, 106.2 }, s3 = { 36.2, 467.0 }, s4 = { 176.9, 341.9 }, s5 = { 126.8, 692.8 },
+        s6 = { 125.5, 650.2 }, s7 = { 413.3, 469.3 }, s8 = { 600.2, 278.1 }, s9 = { 406.7, 92.8 }, s10 = { 412.8, 436.0 },
+        s11 = { 407.6, 110.7 }, s12 = { 591.4, 285.2 }, s13 = { 420.2, 281.1 } } },
+}
+local ALL_NAME = { ko = "전체", en = "All floors", de = "Alle Ebenen", fr = "Tous les étages", es = "Todas las plantas",
+    ru = "Все этажи", zhCN = "全部楼层", zhTW = "全部樓層" }
+local BASE_MAP_NAME = { ko = "기본 지도", en = "Base map", de = "Grundkarte", fr = "Carte de base",
+    es = "Mapa base", ru = "Основная карта", zhCN = "基础地图", zhTW = "基礎地圖" }
+
+local function addGeneratedOverview(b, spec, legs)
+    local view = spec.view
+    local offsets = { all = { 0, 0, 1 } }
+    for _, p in ipairs(b.pages) do
+        local t = spec.offsets[p.key]
+        if t then
+            local x, y, scale = t[1], t[2], t[3]
+            offsets[p.key] = t
+            p.view = { (view[1] - x) / scale, (view[2] - y) / scale, view[3] / scale, view[4] / scale }
+            if p.name and p.name.ko == ALL_NAME.ko then p.name = BASE_MAP_NAME end
+        end
+    end
+    local function project(page, pos)
+        local t = offsets[page]
+        if t and pos then
+            return { pos[1] * t[3] + t[1], pos[2] * t[3] + t[2] }
+        end
+    end
+    local path = "Interface\\AddOns\\EzWoW-DungeonRouteGuide\\Views3D\\" .. spec.file
+    local tile = { path, view[1], view[2], view[3], view[4] }
+    table.insert(b.pages, 1, { key = "all", name = ALL_NAME, view = view, grid = { px = true, tiles = { tile } } })
+    local marks = {}
+    for id, step in pairs(b.steps or {}) do marks[id] = project(step.page, step.pos) end
+    local start = b.start and project(b.start.page, b.start.pos)
+    b.all = { key = "all", marks = marks, offsets = offsets, start = start, composed = true }
+    for i = 1, #legs do
+        local leg = legs[i]
+        local t = offsets[leg.page]
+        if t then
+            local points = {}
+            for j = 1, #leg.pts, 2 do
+                points[j] = leg.pts[j] * t[3] + t[1]
+                points[j + 1] = leg.pts[j + 1] * t[3] + t[2]
+            end
+            legs[#legs + 1] = { to = leg.to, page = "all", pts = points, out = leg.out }
+        end
+    end
+end
+
+-- adds the "all floors" page (key "all", first in the floor list) and the way's pieces on it; -> how many dungeons
+function ns.AddAllFloorPages()
+    local added = 0
+    for key, spec in pairs(ns.AllFloors or {}) do
+        local d = ns.DungeonByKey and ns.DungeonByKey[key]
+        local b = d and d.bliz
+        local legs = ns.RoutePaths and ns.RoutePaths[key]
+        if type(b) == "table" and not b.all and type(b.pages) == "table" and type(legs) == "table" then
+            local from
+            for _, p in ipairs(b.pages) do
+                if p.key == spec.page then from = p end
+            end
+            if from then
+                local all = {}
+                for k, v in pairs(from) do all[k] = v end
+                -- (no sub-zones of its own: standing somewhere never picks this page, only its floor's)
+                all.key, all.name, all.areas, all.areaSet = "all", ALL_NAME, nil, nil
+                table.insert(b.pages, 1, all)
+                local copies = {}
+                for _, leg in ipairs(legs) do
+                    if leg.page == spec.page then
+                        local copy = {}
+                        for k, v in pairs(leg) do copy[k] = v end
+                        copy.page = "all"
+                        copies[#copies + 1] = copy
+                    end
+                end
+                for _, copy in ipairs(copies) do legs[#legs + 1] = copy end
+                -- every floor in the all-floors page's frame (same spot on screen, same scale)
+                local offsets = { all = { 0, 0 } }
+                for _, p in ipairs(b.pages) do
+                    if p ~= all then
+                        local off = (spec.offsets and spec.offsets[p.key]) or { 0, 0 }
+                        offsets[p.key] = off
+                        if type(from.view) == "table" then
+                            p.view = { from.view[1] - off[1], from.view[2] - off[2], from.view[3], from.view[4] }
+                        end
+                    end
+                end
+                if type(from.view) == "table" then all.view = { from.view[1], from.view[2], from.view[3], from.view[4] } end
+                -- (from: the page it was made of; the entrance of that page shows on this one too)
+                b.all = { key = "all", from = spec.page, marks = spec.marks, offsets = offsets }
+                added = added + 1
+            end
+        end
+    end
+    for key, spec in pairs(ns.OverviewMaps or {}) do
+        local d = ns.DungeonByKey and ns.DungeonByKey[key]
+        local b = d and d.bliz
+        local legs = ns.RoutePaths and ns.RoutePaths[key]
+        if b and b.pages and #b.pages > 1 and not b.all and legs then
+            addGeneratedOverview(b, spec, legs)
+            added = added + 1
+        end
+    end
+    return added
+end
+
 -- called once the addon is loaded (out of combat, or the load waits for the combat to end)
 function ns.LoadSharedData()
+    pcall(ns.AddAllFloorPages)
     -- the dungeon list for the other EzWoW addons, read only (the flight map's dungeon
     -- entrances); its rows have the shape of the shared Dungeons module's list
     if type(ns.Dungeons) == "table" then _G.EzWoWDungeonRouteGuideDungeons = ns.Dungeons end

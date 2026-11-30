@@ -350,6 +350,9 @@ function SettingsDialog.buildConfigWindow()
     createStyledCheckbox(18, -198, 180, function() return L.WORLD_LEVELS end,
         function() return ns.db.worldMapLevels end, function(v) ns.db.worldMapLevels = v end,
         function() return L.TIP_WORLD_LEVELS end)
+    createStyledCheckbox(232, -198, 180, function() return SettingsDialog.cleanColonVal(L.OPT_AUTOFLOOR) end,
+        function() return ns.db.autoFloor end, function(v) ns.db.autoFloor = v and true or false; ns.RefreshAll() end,
+        function() return L.TIP_OPT_AUTOFLOOR end)
     createStyledCheckbox(232, -198, 180, function() return L.WORLD_AUTO_ALIGN end,
         function() return ns.db.worldMapAutoAlign ~= false end, function(v)
             ns.db.worldMapAutoAlign = v

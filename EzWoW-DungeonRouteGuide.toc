@@ -21,7 +21,7 @@
 ## Notes-zhTW: WoW Forever 地城路線疊加層：地圖、首領順序、自動勾選、入口箭頭。
 ## OptionalDeps: EzWoW-Data
 ## Author: ezwow-addons
-## Version: 2.0.38
+## Version: 2.0.39
 ## Category: EzWoW
 ## IconTexture: Interface\AddOns\EzWoW-DungeonRouteGuide\Media\icon
 ## X-License: GPL-3.0
@@ -41,11 +41,13 @@ Core\WorldMapDock.lua
 Data\DungeonData.lua
 Data\MinimapData.lua
 Data\RoutePaths.lua
+Data\Views3D.lua
 Data\FloorAreas.lua
 Data\LootNames.lua
 Modules\ProgressTracker.lua
 Modules\EntranceArrow.lua
 UI\DungeonMapWindow.lua
+UI\Map3D.lua
 UI\LanguageDropdown.lua
 UI\OptionsWindow.lua
 UI\HUD.lua

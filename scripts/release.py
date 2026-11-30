@@ -73,7 +73,7 @@ def build(root, output):
             info = zipfile.ZipInfo(addon + '/' + relative, (2020, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
-            target.writestr(info, source.read_bytes())
+            target.writestr(info, source.read_bytes(), compresslevel=target.compresslevel)
     with zipfile.ZipFile(archive) as target:
         if target.testzip() is not None or addon + '/' + addon + '.toc' not in target.namelist():
             raise ValueError('ZIP verification failed')
