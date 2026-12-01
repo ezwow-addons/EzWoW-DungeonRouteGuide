@@ -11,6 +11,8 @@
 -- camera as the pictures (Data/Views3D.lua). The way is one solid line with a dark edge in every view, also where
 -- rock stands in front of it (user: "3d에서는 점선 경로는 필요없을것같네"). The bright way, finished legs and the
 -- picked step follow the 2D map's rules (DungeonRouteWindow.pathCurrentTo / pathColor).
+-- Local build and route notes: tools/dungeon_data/HANDOFF_3D_ROUTES.md (workspace root).
+-- Data/Views3D.lua stores scene XYZ. Companion 2D paths are page pixels in Data/RoutePaths.lua.
 local _, ns = ...
 local L = ns.L
 
@@ -31,7 +33,7 @@ local canvas, frame, pic, ink, toggleBtn, modeList, fitBtn, zoomReset
 local detailPictures = {}
 local lines, nLines = {}, 0
 local pathDots, pathFlow, pathFlowDriver = {}, nil, nil
-local markBtns, entryMark = {}, nil
+local markBtns, questBtns, entryMark = {}, {}, nil
 local st = { key = nil, k = 0, t = 1, zoom = 1, px = 0, py = 0 }
 local drag
 local lastNext
@@ -128,6 +130,36 @@ local function markButton(i)
     return b
 end
 
+local function questButton(i)
+    local b = questBtns[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, ink)
+    local W = ns.DungeonRouteWindow
+    local size = W.MAP_MARK_SIZE
+    b:SetSize(size + 6, size + 6)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.ring = W.applyCircularMask(b, "BACKGROUND", size + 6)
+    b.ring:SetVertexColor(1, 0.85, 0.15, 0.95)
+    b.back = W.applyCircularMask(b, "BORDER", size + 2)
+    b.back:SetVertexColor(0.08, 0.06, 0.02, 0.92)
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(size + 1, size + 1)
+    b.icon:SetPoint("CENTER")
+    b:SetScript("OnEnter", function(self)
+        local W = ns.DungeonRouteWindow
+        if W and W.questSpotTooltip and self.d then W.questSpotTooltip(self, self.d, self.qid, self.spot) end
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            ns.state.selectedQuest = nil
+            ns.RefreshMap()
+        end
+    end)
+    questBtns[i] = b
+    return b
+end
+
 function M.Draw()
     local d = ns.state and ns.state.viewed
     local v = views(d)
@@ -144,6 +176,8 @@ function M.Draw()
         return left + (sx + 1) / 2 * side, top + (1 - sy) / 2 * side
     end
     local selectedIndex = ns.state.selected
+    local selectedQuest = ns.state.selectedQuest
+    local qSpots = selectedQuest and W and W.questSpotsFor and W.questSpotsFor(d, selectedQuest)
     if selectedIndex ~= st.selected and w > 0 and h > 0 then
         st.selected = selectedIndex
         local step = selectedIndex and d.steps[selectedIndex]
@@ -154,6 +188,22 @@ function M.Draw()
                 local dx, dy = w / 2 - x, h / 2 - y
                 st.px, st.py = st.px + dx, st.py + dy
                 left, top = left + dx, top + dy
+            end
+        end
+    end
+    if selectedQuest ~= st.selectedQuest and w > 0 and h > 0 then
+        st.selectedQuest = selectedQuest
+        if not selectedIndex and qSpots then
+            for _, spot in ipairs(qSpots) do
+                if spot.p3 then
+                    local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
+                    if x < markSize or x > w - markSize or y < markSize or y > h - markSize then
+                        local dx, dy = w / 2 - x, h / 2 - y
+                        st.px, st.py = st.px + dx, st.py + dy
+                        left, top = left + dx, top + dy
+                    end
+                    break
+                end
             end
         end
     end
@@ -201,7 +251,13 @@ function M.Draw()
         local pieces = {}
         local previousTo, previousX, previousY
         for _, leg in ipairs(v.route) do
-            if previousTo ~= leg.to then previousX, previousY = nil, nil end
+            -- Keep separate paths to the same target split across a portal or map transition,
+            -- but draw a dashed portal/lift connector so the route does not look randomly broken.
+            local gapFromX, gapFromY
+            if previousTo == leg.to and leg.gap and previousX then
+                gapFromX, gapFromY = previousX, previousY
+            end
+            if previousTo ~= leg.to or leg.gap then previousX, previousY = nil, nil end
             previousTo = leg.to
             local i = byId[leg.to]
             local step = i and d.steps[i]
@@ -222,6 +278,27 @@ function M.Draw()
                     first, px, py = 1, previousX, previousY
                 else
                     px, py = P(p[1], p[2], p[3])
+                end
+                if gapFromX then
+                    local gdx, gdy = px - gapFromX, py - gapFromY
+                    local glen = math.sqrt(gdx * gdx + gdy * gdy)
+                    local gOutside = (gapFromX < 0 and px < 0) or (gapFromX > w and px > w)
+                        or (gapFromY < 0 and py < 0) or (gapFromY > h and py > h)
+                    if glen >= 6 and not gOutside then
+                        local dash, skip, pos = 6, 5, 0
+                        local ux, uy = gdx / glen, gdy / glen
+                        local dw = math.max(1.5, width - 0.5)
+                        local da = a * 0.78
+                        while pos < glen do
+                            local segEnd = math.min(glen, pos + dash)
+                            local ax, ay = gapFromX + ux * pos, gapFromY + uy * pos
+                            local bx, by = gapFromX + ux * segEnd, gapFromY + uy * segEnd
+                            if not ((ax < 0 and bx < 0) or (ax > w and bx > w) or (ay < 0 and by < 0) or (ay > h and by > h)) then
+                                seg(ax, ay, bx, by, dw, col, da)
+                            end
+                            pos = pos + dash + skip
+                        end
+                    end
                 end
                 local last = #p - 2
                 for j = first, last, 3 do
@@ -293,6 +370,24 @@ function M.Draw()
         end
     end
     for n = used + 1, #markBtns do markBtns[n]:Hide() end
+    -- highlighted quest objective spots (selected in the Quest tab)
+    local qUsed = 0
+    if qSpots then
+        for _, spot in ipairs(qSpots) do
+            if spot.p3 then
+                qUsed = qUsed + 1
+                local qb = questButton(qUsed)
+                local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
+                qb:ClearAllPoints(); qb:SetPoint("CENTER", ink, "TOPLEFT", x, -y)
+                qb:SetFrameLevel(ink:GetFrameLevel() + 6)
+                local atlas = spot.kind == "npc" and (ns.MARK_ATLAS and ns.MARK_ATLAS.npc) or QUEST_ATLAS
+                if not W.setMarkAtlas(qb.icon, atlas) then qb.icon:SetColorTexture(1, 0.85, 0.15, 1) end
+                qb.d, qb.qid, qb.spot = d, selectedQuest, spot
+                qb:SetShown(x > -markSize and x < w + markSize and y > -markSize and y < h + markSize)
+            end
+        end
+    end
+    for n = qUsed + 1, #questBtns do questBtns[n]:Hide() end
     if v.start and W.markKindShown("entrance") then
         local x, y = P(v.start[1], v.start[2], v.start[3])
         entryMark:ClearAllPoints(); entryMark:SetPoint("CENTER", ink, "TOPLEFT", x, -y)

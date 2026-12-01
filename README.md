@@ -59,6 +59,9 @@ WoW Forever (`Interface: 16001`) · `/ezdg`
 
 #### 그 밖의 기능
 
+- **3D 지도**: 35개 던전 모두 지도 안 오른쪽 위 **2D · 3D**로 바꿔 볼 수 있습니다. 좌우로 끌면 돌고, 위아래로 끌면 기울어지고(0~90°, 15° 간격), 휠로 확대, 오른쪽 버튼으로 끌면 옮겨집니다. **기본 시점**은 처음 각도로 돌립니다.
+- **전체 층 보기**: 층이 여러 개인 던전은 모든 층을 겹쳐 보거나 층 하나만 골라 봅니다. 목록의 단계를 누르면 그 층으로 바뀌고 표식이 강조됩니다.
+- **퀘스트 위치와 선행 퀘스트**: 퀘스트 탭에서 퀘스트를 좌클릭하면 던전 안의 NPC·물체 위치가 2D·3D 지도에 강조됩니다(다시 누르면 꺼짐). 선행이 남은 퀘스트는 `선행 5/6`처럼 나오고, 툴팁에서 선행 퀘스트의 완료 여부를 보여 줍니다. 긴 목록은 **Shift**를 누르면 펼쳐집니다.
 - **길 안내 선**: 길 자료가 있는 던전에서는 지도에 우두머리를 차례로 찾아가는 길을 선으로 그립니다. 다음 우두머리로 가는 길은 밝게 화살표로, 지난 길은 흐리게 보여 줍니다. 지도 위 **길** 버튼으로 켜고 끕니다. 지도에서 길을 누르면 그 길이 굵게 표시됩니다.
 - **표시 켜고 끄기**: 지도 아래 범례의 체크 상자로 입구·우두머리·희귀·NPC·퀘스트·층 이동 표시를 종류별로 켜고 끕니다. 층(지역) 선택은 위쪽 던전 이름 옆에 있습니다.
 - **창 크기**: 창 오른쪽 아래 모서리를 끌면 창이 커지거나 작아지고, 글자와 그림도 같은 비율로 바뀝니다(60~200%). 설정의 위치 초기화로 원래 크기로 돌아갑니다.
@@ -180,6 +183,9 @@ A dungeon route guide. Every supported dungeon has a real minimap-tile map, with
 
 #### More features
 
+- **3D map**: all 35 dungeons can be switched between **2D and 3D** at the top right of the map. Drag sideways to turn, up or down to tilt (0–90° in 15° steps), wheel to zoom, drag with the right button to move. **Reset view** returns to the first angle.
+- **All floors**: dungeons with several floors can show all of them at once or one at a time. Clicking a step in the list switches to its floor and highlights its mark.
+- **Quest spots and prerequisites**: left-click a quest in the Quests tab to highlight its NPCs and objects inside the dungeon on the 2D and 3D maps (click again to clear). Quests with prerequisites left show `Pre 5/6`, and the tooltip shows which are done. Hold **Shift** to expand long lists.
 - **Path lines**: in dungeons with path data the map draws the way from boss to boss; the way to the next boss is bright with arrows, finished parts are faint. The **Path** button on the map turns it on or off. Click a way on the map to make it thick.
 - **Mark switches**: the check boxes in the legend under the map show or hide each kind of mark (entrance, boss, rare, NPC, quest, floor change). The area picker sits next to the dungeon name at the top.
 - **Window size**: drag the window's bottom-right corner to make it bigger or smaller; text and pictures scale with it (60-200%). Reset positions in the settings brings back the normal size.

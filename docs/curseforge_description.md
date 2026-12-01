@@ -25,6 +25,8 @@ Ragefire Chasm, The Hall of Thanes, Wailing Caverns, Ruins of Lordaeron, The Dea
 - Pick any dungeon from the title list (levels shown, the one you are in is marked). **Current** returns to the dungeon you are in.
 - Map markers: numbers give the boss order, shapes and colours the type (gold skull boss, silver skull rare, NPC, quest spot, entrance, passage to another floor). Rares, NPCs and tasks get an icon, a yellow **!** marks quest targets, ✓ marks what is done and the next objective glows.
 - Random spawns show their other possible spots when selected.
+- **3D map**: every dungeon can be switched between 2D and 3D; turn it all the way around, tilt it from the side to straight above, zoom and move it, with the route and marks drawn on top.
+- **All floors**: show every floor at once or one at a time.
 - **Path lines**: in dungeons with path data the map draws the way from boss to boss; the way to the next boss is bright with arrows. The **Path** button on the map turns it on or off. Click a way on the map to make it thick.
 - **Mark switches**: the check boxes in the legend under the map show or hide each kind of mark (entrance, boss, rare, NPC, quest, floor change).
 - **Window size**: drag the bottom-right corner to resize the window together with its text and pictures.
@@ -33,6 +35,7 @@ Ragefire Chasm, The Hall of Thanes, Wailing Caverns, Ruins of Lordaeron, The Dea
 ### Route, Quests and Prep tabs
 - **Route**: every step in order (left-click select, right-click toggle done), the tip and loot icons of the selected step, and a trash-drop list.
 - **Quests**: start, objective and rewards of each dungeon quest, the **minimum level** (red when you are too low) and your status. Right-click finds the quest start on the World Map with EzWoW - Map Finder.
+- **Quest spots**: left-click a quest to highlight its NPCs and objects inside the dungeon; prerequisites and whether they are done are shown too.
 - **Prep**: keys, faction warnings and suggested supplies.
 
 ### Auto check and next-objective bar
@@ -97,6 +100,8 @@ Languages: English, 한국어, Deutsch, Français, Español, Русский, 简
 - 제목을 누르면 던전 목록(권장 레벨, 지금 있는 던전 표시)에서 아무 던전이나 고를 수 있습니다. **현재 던전**은 지금 있는 던전으로 돌아옵니다.
 - 지도 표식: 숫자는 우두머리 순서, 모양·색은 종류(금색 해골 우두머리·은색 해골 희귀 몹·NPC·퀘스트 장소·입구·다른 층으로 가는 통로). 희귀 몹·NPC·할 일은 아이콘, 노란 **!**는 퀘스트 대상, ✓는 완료, 다음 목표는 빛납니다.
 - 무작위로 나오는 몹은 선택하면 다른 출현 후보 지점도 보여 줍니다.
+- **3D 지도**: 모든 던전을 2D와 3D로 바꿔 볼 수 있습니다. 한 바퀴 돌리고, 옆면부터 바로 위까지 기울이고, 확대·이동할 수 있으며 경로와 표식이 함께 나옵니다.
+- **전체 층 보기**: 모든 층을 겹쳐 보거나 한 층만 봅니다.
 - **길 안내 선**: 길 자료가 있는 던전에서는 지도에 우두머리를 차례로 찾아가는 길을 선으로 그립니다. 다음 우두머리로 가는 길은 밝게 화살표로 보여 주고, 지도 위 **길** 버튼으로 켜고 끕니다. 지도에서 길을 누르면 그 길이 굵게 표시됩니다.
 - **표시 켜고 끄기**: 지도 아래 범례의 체크 상자로 입구·우두머리·희귀·NPC·퀘스트·층 이동 표시를 종류별로 켜고 끕니다.
 - **창 크기**: 창 오른쪽 아래 모서리를 끌면 글자·그림과 함께 창 크기가 바뀝니다.
@@ -105,6 +110,7 @@ Languages: English, 한국어, Deutsch, Français, Español, Русский, 简
 ### 경로 · 퀘스트 · 준비 탭
 - **경로**: 모든 단계를 순서대로(좌클릭 선택, 우클릭 완료 전환), 고른 단계의 공략 메모와 전리품 아이콘, 일반 몹 드랍 목록.
 - **퀘스트**: 던전 퀘스트의 시작·목표·보상, **최소 수락 레벨**(레벨이 부족하면 빨간색), 진행 상태. 우클릭하면 EzWoW - Map Finder로 세계지도 시작 위치를 찾습니다.
+- **퀘스트 위치**: 퀘스트를 좌클릭하면 던전 안의 NPC·물체가 지도에 강조됩니다. 선행 퀘스트와 완료 여부도 나옵니다.
 - **준비**: 입장 열쇠, 진영 주의사항, 추천 준비물.
 
 ### 자동 체크와 다음 목표 바

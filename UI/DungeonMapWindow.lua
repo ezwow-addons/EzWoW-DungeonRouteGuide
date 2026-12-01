@@ -79,7 +79,8 @@ function DungeonRouteWindow.resolveCategory(step)
 end
 
 local containerFrame, canvasFrame, map2DLayer, overlay, mapTex, noMapText, titleStr, footerRegion, legend, itemList, menu, picker
-local markers, alts, links, rowWidgets, qrows, masks, tiles = {}, {}, {}, {}, {}, {}, {}
+local markers, alts, links, rowWidgets, qrows, masks, tiles, questSpotPins = {}, {}, {}, {}, {}, {}, {}, {}
+local hoveredQuestRow, questModFrame
 local floorBtn, floorNext, floorList, floorRows = nil, nil, nil, {}
 local dropdown, currentBtn
 local cardLayout, anchorCard, buildCard, plotCard, buildFloorPicker
@@ -400,6 +401,7 @@ function DungeonRouteWindow.stepClick(d, index, button, fromList)
     else
         if fromList or unitState.selected ~= index then unitState.selected = index else unitState.selected = nil end
         unitState.cardTrash = nil
+        unitState.selectedQuest = nil
         local pageKey, pos
         if fromList then
             pageKey, pos = DungeonRouteWindow.stepGeo(d, index)
@@ -416,7 +418,7 @@ function DungeonRouteWindow.showEntrance(d)
     local geo = d and DungeonRouteWindow.resolveDungeonFloorGeometry(d)
     local start = geo and geo.start
     if not (start and start.pos) then return end
-    unitState.selected, unitState.cardTrash = nil, nil
+    unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
     DungeonRouteWindow.focusMapPosition(d, start.page, start.pos)
     if not DungeonRouteWindow.markKindShown("entrance") then DungeonRouteWindow.toggleMarkKind("entrance") end
     ns.RefreshMap()
@@ -976,6 +978,7 @@ function DungeonRouteWindow.resolveRow(entryKey)
     rowEntry.tag = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     rowEntry.tag:SetPoint("TOPRIGHT", -2, -2)
     rowEntry.tag:SetHeight(12)
+    if rowEntry.tag.SetWordWrap then rowEntry.tag:SetWordWrap(false) end
     rowEntry.name = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
     rowEntry.name:SetPoint("TOPLEFT", 37, -2)
     rowEntry.name:SetJustifyH("LEFT")
@@ -1049,6 +1052,52 @@ function DungeonRouteWindow.launchQuestInMapFinder(priorityQueue)
     end
 end
 
+function DungeonRouteWindow.questSpotsFor(d, qid)
+    local byDungeon = d and qid and ns.QuestSpots and ns.QuestSpots[d.key]
+    return byDungeon and byDungeon[qid] or nil
+end
+
+function DungeonRouteWindow.questById(d, qid)
+    if not (d and qid and d.quests) then return nil end
+    for _, q in ipairs(d.quests) do
+        if q.id == qid then return q end
+    end
+end
+
+function DungeonRouteWindow.summarizeQuestSpots(spots)
+    if not spots or #spots == 0 then return nil end
+    local counts, order = {}, {}
+    for _, sp in ipairs(spots) do
+        local label = translationHelper(sp.name)
+        if label and label ~= "" then
+            if not counts[label] then
+                counts[label] = 0
+                order[#order + 1] = label
+            end
+            counts[label] = counts[label] + 1
+        end
+    end
+    local parts = {}
+    for i = 1, math.min(#order, 4) do
+        local label = order[i]
+        parts[#parts + 1] = counts[label] > 1 and ("%s (%d)"):format(label, counts[label]) or label
+    end
+    if #order > 4 then parts[#parts + 1] = "..." end
+    return #parts > 0 and table.concat(parts, ", ") or nil
+end
+
+function DungeonRouteWindow.questSpotTooltip(owner, d, qid, spot)
+    if not (owner and d and spot) then return end
+    local q = DungeonRouteWindow.questById(d, qid)
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:SetText(q and ns.QuestTitle(q) or translationHelper(spot.name), 1, 0.82, 0)
+    local target = translationHelper(spot.name)
+    if target and target ~= "" and (not q or target ~= ns.QuestTitle(q)) then
+        GameTooltip:AddLine(target, 1, 1, 1, true)
+    end
+    GameTooltip:Show()
+end
+
 function DungeonRouteWindow.resolveQuestRow(entryKey)
     local rowEntry = qrows[entryKey]
     if rowEntry then return rowEntry end
@@ -1058,6 +1107,10 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
     rowEntry:EnableMouseWheel(true)
     rowEntry:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     rowEntry:SetScript("OnMouseWheel", DungeonRouteWindow.listWheel)
+    rowEntry.sel = rowEntry:CreateTexture(nil, "BACKGROUND")
+    rowEntry.sel:SetAllPoints()
+    rowEntry.sel:SetColorTexture(1, 0.82, 0.25, 0.14)
+    rowEntry.sel:Hide()
     rowEntry.hl = rowEntry:CreateTexture(nil, "HIGHLIGHT")
     rowEntry.hl:SetAllPoints()
     rowEntry.hl:SetColorTexture(1, 1, 1, 0.08)
@@ -1067,73 +1120,180 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
     if rowEntry.name.SetWordWrap then rowEntry.name:SetWordWrap(true) end
     rowEntry.status = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     rowEntry.status:SetPoint("TOPRIGHT", -2, 0)
+    rowEntry.status:SetJustifyH("RIGHT")
+    if rowEntry.status.SetWordWrap then rowEntry.status:SetWordWrap(false) end
     rowEntry.giver = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     rowEntry.giver:SetPoint("TOPLEFT", rowEntry.name, "BOTTOMLEFT", 6, -2)
     rowEntry.giver:SetJustifyH("LEFT")
     if rowEntry.giver.SetWordWrap then rowEntry.giver:SetWordWrap(true) end
+    if not questModFrame and CreateFrame then
+        questModFrame = CreateFrame("Frame")
+        if questModFrame.RegisterEvent then
+            questModFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
+            questModFrame:SetScript("OnEvent", function(_, _, key)
+                if (key == "LSHIFT" or key == "RSHIFT") and hoveredQuestRow and hoveredQuestRow.q
+                    and (not hoveredQuestRow.IsShown or hoveredQuestRow:IsShown())
+                    and GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(hoveredQuestRow)) then
+                    DungeonRouteWindow.showQuestRowTooltip(hoveredQuestRow)
+                end
+            end)
+        end
+    end
     rowEntry:SetScript("OnEnter", function(self)
         if not self.q then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(ns.QuestTitle(self.q), 1, 0.82, 0)
-        if self.q.level then GameTooltip:AddLine(("Lv %d"):format(self.q.level), 0.7, 0.7, 0.7) end
-        if self.q.minLevel then
-            local low = (ns.CoerceSafeNumber(ns.UnwrapSafeValue(UnitLevel, "player")) or 0) < self.q.minLevel
-            GameTooltip:AddLine(L.Q_MINLEVEL_TIP:format(self.q.minLevel), low and 1 or 0.7, low and 0.4 or 0.7, low and 0.4 or 0.7)
-        end
-        -- where the quest is taken and handed in (2026-11-29 user: "퀘스트 목록 보상 받는곳 등")
-        for _, row in ipairs({ { self.q.start, L.Q_START }, { self.q.finish, L.Q_FINISH } }) do
-            local place, fmt = row[1], row[2]
-            local who = place and translationHelper(place.name)
-            if who and who ~= "" and fmt then
-                local zone = place.zone and translationHelper(place.zone) or ""
-                GameTooltip:AddLine(fmt:format(zone ~= "" and (who .. " (" .. zone .. ")") or who), 0.85, 0.85, 0.85, true)
-            end
-        end
-        GameTooltip:AddLine(translationHelper(self.q.giver), 1, 1, 1, true)
-        local stepIdx, stepNames = DungeonRouteWindow.locateQuestSteps(unitState.viewed, self.q.id)
-        if stepNames then
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(L.Q_TARGET_STEPS:format(stepNames), 0.95, 0.78, 0.35, true)
-        end
-        if self.q.rewards and #self.q.rewards > 0 then
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddLine(L.Q_REWARDS, 1, 0.82, 0)
-            for _, reward in ipairs(self.q.rewards) do
-                local displayName, _, quality, iconTex = ns.ItemInfo(reward.id)
-                displayName = displayName or translationHelper(reward.name)
-                local textureRegion = iconTex and ("|T" .. iconTex .. ":14:14|t ") or ""
-                GameTooltip:AddLine(textureRegion .. ns.QualityHex(quality) .. displayName .. "|r")
-            end
-        end
-        local containsStep = stepIdx ~= nil
-        local containsEMF = _G.SlashCmdList and type(_G.SlashCmdList.EZWOWMAPFINDER) == "function"
-        if containsStep or containsEMF then
-            GameTooltip:AddLine(" ")
-            if containsStep then
-                GameTooltip:AddLine(L.Q_CLICK_STEP, 0.5, 0.8, 1, true)
-            end
-            if containsEMF then
-                GameTooltip:AddLine(L.Q_CLICK_MAP, 0.294, 0.784, 0.910, true)
-            end
-        end
-        GameTooltip:Show()
+        hoveredQuestRow = self
+        DungeonRouteWindow.showQuestRowTooltip(self)
     end)
-    rowEntry:SetScript("OnLeave", GameTooltip_Hide)
+    rowEntry:SetScript("OnLeave", function(self)
+        if hoveredQuestRow == self then hoveredQuestRow = nil end
+        GameTooltip_Hide()
+    end)
     rowEntry:SetScript("OnClick", function(self, button)
         if not self.q then return end
         if button == "RightButton" then
             DungeonRouteWindow.launchQuestInMapFinder(self.q)
             return
         end
-        local stepIdx = DungeonRouteWindow.locateQuestSteps(unitState.viewed, self.q.id)
-        if stepIdx then
-            DungeonRouteWindow.stepClick(unitState.viewed, stepIdx, button, true)
+        local d = unitState.viewed
+        local stepIdx = DungeonRouteWindow.locateQuestSteps(d, self.q.id)
+        local spots = DungeonRouteWindow.questSpotsFor and DungeonRouteWindow.questSpotsFor(d, self.q.id) or nil
+        if stepIdx or (spots and #spots > 0) then
+            if unitState.selectedQuest == self.q.id then
+                unitState.selectedQuest = nil
+                if stepIdx and unitState.selected == stepIdx then unitState.selected = nil end
+                ns.RefreshMap()
+                return
+            end
+            unitState.selectedQuest = self.q.id
+            unitState.cardTrash = nil
+            if stepIdx then
+                unitState.selected = stepIdx
+                local pageKey, pos = DungeonRouteWindow.stepGeo(d, stepIdx)
+                DungeonRouteWindow.focusMapPosition(d, pageKey, pos)
+            else
+                unitState.selected = nil
+                for _, sp in ipairs(spots) do
+                    if sp.page and sp.pos then
+                        DungeonRouteWindow.focusMapPosition(d, sp.page, sp.pos)
+                        break
+                    end
+                end
+            end
+            ns.RefreshMap()
         else
             DungeonRouteWindow.launchQuestInMapFinder(self.q)
         end
     end)
     qrows[entryKey] = rowEntry
     return rowEntry
+end
+
+function DungeonRouteWindow.showQuestRowTooltip(self)
+    if not (self and self.q) then return end
+    local expanded = (IsShiftKeyDown and IsShiftKeyDown()) and true or false
+    local shiftHint = L.Q_SHIFT_EXPAND or "Hold Shift to expand"
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(ns.QuestTitle(self.q), 1, 0.82, 0)
+    if self.q.level then GameTooltip:AddLine(("Lv %d"):format(self.q.level), 0.7, 0.7, 0.7) end
+    if self.q.minLevel then
+        local low = (ns.CoerceSafeNumber(ns.UnwrapSafeValue(UnitLevel, "player")) or 0) < self.q.minLevel
+        GameTooltip:AddLine(L.Q_MINLEVEL_TIP:format(self.q.minLevel), low and 1 or 0.7, low and 0.4 or 0.7, low and 0.4 or 0.7)
+    end
+    -- where the quest is taken and handed in (2026-11-29 user: "퀘스트 목록 보상 받는곳 등")
+    for _, row in ipairs({ { self.q.start, L.Q_START }, { self.q.finish, L.Q_FINISH } }) do
+        local place, fmt = row[1], row[2]
+        local who = place and translationHelper(place.name)
+        if who and who ~= "" and fmt then
+            local zone = place.zone and translationHelper(place.zone) or ""
+            GameTooltip:AddLine(fmt:format(zone ~= "" and (who .. " (" .. zone .. ")") or who), 0.85, 0.85, 0.85, true)
+        end
+    end
+    GameTooltip:AddLine(translationHelper(self.q.giver), 1, 1, 1, true)
+    if DungeonRouteWindow.resolveQuestPrereqs then
+        local preList, preDone, preTotal = DungeonRouteWindow.resolveQuestPrereqs(self.q)
+        if preTotal > 0 then
+            GameTooltip:AddLine(" ")
+            local allDone = preDone == preTotal
+            local header = (L.Q_PREREQS or "Prerequisites (%d/%d)"):format(preDone, preTotal)
+            if allDone then
+                GameTooltip:AddLine(header, 0.33, 1, 0.33)
+            else
+                GameTooltip:AddLine(header, 1, 0.82, 0)
+            end
+            local firstTodo
+            for idx, entry in ipairs(preList) do
+                if entry.status ~= "done" then firstTodo = idx; break end
+            end
+            local fromIdx, toIdx = 1, preTotal
+            if not expanded and preTotal > 8 then
+                if not firstTodo then
+                    fromIdx = preTotal - 1
+                else
+                    fromIdx = math.max(1, firstTodo - 2)
+                    toIdx = math.min(preTotal, fromIdx + 7)
+                end
+            end
+            if fromIdx > 1 then
+                local topLine = "  " .. (L.Q_PREREQ_MORE_DONE or "... %d earlier done"):format(fromIdx - 1)
+                if toIdx >= preTotal then topLine = topLine .. " (" .. shiftHint .. ")" end
+                GameTooltip:AddLine(topLine, 0.45, 0.85, 0.45)
+            end
+            local READY_ICON = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t "
+            local WAIT_ICON  = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:12:12|t "
+            local TODO_ICON  = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:12:12|t "
+            for idx = fromIdx, toIdx do
+                local entry = preList[idx]
+                local title = (ns.QuestTitle and ns.QuestTitle(entry.p)) or translationHelper(entry.p.name)
+                if entry.status == "done" then
+                    GameTooltip:AddLine(("%s|cff55ff55%d. %s (%s)|r"):format(READY_ICON, idx, title, L.Q_DONE or "Done"))
+                elseif entry.status == "active" then
+                    GameTooltip:AddLine(("%s|cffffd100%d. %s (%s)|r"):format(WAIT_ICON, idx, title, L.Q_ACTIVE or "In log"))
+                else
+                    GameTooltip:AddLine(("%s|cffcccccc%d. %s|r |cff999999(%s)|r"):format(TODO_ICON, idx, title, L.Q_PREREQ_TODO or "Incomplete"))
+                end
+            end
+            if toIdx < preTotal then
+                local moreLine = "  " .. (L.Q_PREREQ_MORE or "... and %d more"):format(preTotal - toIdx) .. " (" .. shiftHint .. ")"
+                GameTooltip:AddLine(moreLine, 0.65, 0.80, 0.95)
+            end
+        end
+    end
+    local stepIdx, stepNames = DungeonRouteWindow.locateQuestSteps(unitState.viewed, self.q.id)
+    local spots = DungeonRouteWindow.questSpotsFor and DungeonRouteWindow.questSpotsFor(unitState.viewed, self.q.id) or nil
+    local spotNames = (not stepNames) and DungeonRouteWindow.summarizeQuestSpots and DungeonRouteWindow.summarizeQuestSpots(spots) or nil
+    if stepNames or spotNames then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L.Q_TARGET_STEPS:format(stepNames or spotNames), 0.95, 0.78, 0.35, true)
+    end
+    if self.q.rewards and #self.q.rewards > 0 then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L.Q_REWARDS, 1, 0.82, 0)
+        local rewTotal = #self.q.rewards
+        local rewLimit = (not expanded and rewTotal > 8) and 8 or rewTotal
+        for idx = 1, rewLimit do
+            local reward = self.q.rewards[idx]
+            local displayName, _, quality, iconTex = ns.ItemInfo(reward.id)
+            displayName = displayName or translationHelper(reward.name)
+            local textureRegion = iconTex and ("|T" .. iconTex .. ":14:14|t ") or ""
+            GameTooltip:AddLine(textureRegion .. ns.QualityHex(quality) .. displayName .. "|r")
+        end
+        if rewLimit < rewTotal then
+            local moreRew = "  " .. (L.Q_PREREQ_MORE or "... and %d more"):format(rewTotal - rewLimit) .. " (" .. shiftHint .. ")"
+            GameTooltip:AddLine(moreRew, 0.65, 0.80, 0.95)
+        end
+    end
+    local containsStep = (stepIdx ~= nil) or (spots ~= nil and #spots > 0)
+    local containsEMF = _G.SlashCmdList and type(_G.SlashCmdList.EZWOWMAPFINDER) == "function"
+    if containsStep or containsEMF then
+        GameTooltip:AddLine(" ")
+        if containsStep then
+            GameTooltip:AddLine(L.Q_CLICK_STEP, 0.5, 0.8, 1, true)
+        end
+        if containsEMF then
+            GameTooltip:AddLine(L.Q_CLICK_MAP, 0.294, 0.784, 0.910, true)
+        end
+    end
+    GameTooltip:Show()
 end
 
 function DungeonRouteWindow.resolveQuestStatus(entityID)
@@ -1143,6 +1303,34 @@ function DungeonRouteWindow.resolveQuestStatus(entityID)
     return "missing"
 end
 ns.QuestStatus = DungeonRouteWindow.resolveQuestStatus
+
+function DungeonRouteWindow.resolvePrereqStatus(prereq)
+    if not prereq then return "missing" end
+    if prereq.ids then
+        local anyActive = false
+        for _, qid in ipairs(prereq.ids) do
+            local st = DungeonRouteWindow.resolveQuestStatus(qid)
+            if st == "done" then return "done" end
+            if st == "active" then anyActive = true end
+        end
+        return anyActive and "active" or "missing"
+    end
+    return DungeonRouteWindow.resolveQuestStatus(prereq.id)
+end
+
+function DungeonRouteWindow.resolveQuestPrereqs(q)
+    local out, doneCnt = {}, 0
+    if not q or not q.prereqs or #q.prereqs == 0 then return out, 0, 0 end
+    local pFac = ns.CoerceSafeString and ns.CoerceSafeString(ns.UnwrapSafeValue(UnitFactionGroup, "player")) or nil
+    for _, p in ipairs(q.prereqs) do
+        if not p.faction or not pFac or p.faction == pFac then
+            local st = DungeonRouteWindow.resolvePrereqStatus(p)
+            if st == "done" then doneCnt = doneCnt + 1 end
+            out[#out + 1] = { p = p, status = st }
+        end
+    end
+    return out, doneCnt, #out
+end
 
 function DungeonRouteWindow.assignTab(tab) ns.db.listTab = tab; ns.RefreshMap() end
 
@@ -1734,7 +1922,7 @@ function DungeonRouteWindow.createPrimaryWidget()
     
     currentBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_CURRENT, 64, function() return L.TIP_CURRENT end, function()
         if unitState.current then
-            unitState.viewed, unitState.selected, unitState.cardTrash = unitState.current, nil, nil
+            unitState.viewed, unitState.selected, unitState.cardTrash, unitState.selectedQuest = unitState.current, nil, nil, nil
             unitState.page, unitState.pageManual = nil, false
             picker:Hide(); ns.RefreshMap()
         end
@@ -2388,6 +2576,67 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
         end
     end
     for subIndex = klVal + 1, #links do links[subIndex]:Hide();links[subIndex].leader:Hide() end
+    DungeonRouteWindow.plotQuestSpots(d, page, sc)
+end
+
+function DungeonRouteWindow.resolveQuestSpotPin(i)
+    local pin = questSpotPins[i]
+    if pin then return pin end
+    pin = CreateFrame("Button", nil, overlay)
+    pin:SetSize(MAP_MARK_SIZE + 6, MAP_MARK_SIZE + 6)
+    pin:SetFrameLevel(overlay:GetFrameLevel() + 8)
+    pin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    pin.ring = DungeonRouteWindow.applyCircularMask(pin, "BACKGROUND", MAP_MARK_SIZE + 6)
+    pin.ring:SetVertexColor(1, 0.85, 0.15, 0.95)
+    pin.back = DungeonRouteWindow.applyCircularMask(pin, "BORDER", MAP_MARK_SIZE + 2)
+    pin.back:SetVertexColor(0.08, 0.06, 0.02, 0.92)
+    pin.icon = pin:CreateTexture(nil, "ARTWORK")
+    pin.icon:SetSize(MAP_MARK_SIZE + 1, MAP_MARK_SIZE + 1)
+    pin.icon:SetPoint("CENTER")
+    pin:SetScript("OnEnter", function(self)
+        DungeonRouteWindow.questSpotTooltip(self, self.d, self.qid, self.spot)
+    end)
+    pin:SetScript("OnLeave", GameTooltip_Hide)
+    pin:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            unitState.selectedQuest = nil
+            ns.RefreshMap()
+        end
+    end)
+    questSpotPins[i] = pin
+    return pin
+end
+
+function DungeonRouteWindow.plotQuestSpots(d, page, sc)
+    local shown = 0
+    local qid = unitState.selectedQuest
+    local spots = qid and DungeonRouteWindow.questSpotsFor(d, qid)
+    if spots and page and not page.flow then
+        local allOffsets = (page.key == DungeonRouteWindow.allKey(d)) and d.bliz and d.bliz.all and d.bliz.all.offsets or nil
+        for _, spot in ipairs(spots) do
+            local pos
+            if spot.pos then
+                if spot.page == page.key then
+                    pos = spot.pos
+                elseif allOffsets and spot.page and allOffsets[spot.page] then
+                    local t = allOffsets[spot.page]
+                    pos = { spot.pos[1] * t[3] + t[1], spot.pos[2] * t[3] + t[2] }
+                end
+            end
+            if pos and DungeonRouteWindow.inView(pos) then
+                shown = shown + 1
+                local pin = DungeonRouteWindow.resolveQuestSpotPin(shown)
+                pin.d, pin.qid, pin.spot = d, qid, spot
+                DungeonRouteWindow.updateWidgetAnchorPosition(pin, sc, pos)
+                local atlas = spot.kind == "npc" and MARK_ATLAS.npc or QUEST_BADGE_ATLAS
+                if not DungeonRouteWindow.setMarkAtlas(pin.icon, atlas) then
+                    pin.icon:SetColorTexture(1, 0.85, 0.15, 1)
+                end
+                pin:Show()
+            end
+        end
+    end
+    for i = shown + 1, #questSpotPins do questSpotPins[i]:Hide() end
 end
 
 function DungeonRouteWindow.plotMasks(page, sc)
@@ -3197,6 +3446,7 @@ function DungeonRouteWindow.dismissMapLayer()
     for _, resolvedValue in ipairs(alts) do resolvedValue:Hide() end
     for _, resolvedValue in ipairs(links) do resolvedValue:Hide();resolvedValue.leader:Hide() end
     for _, resolvedValue in ipairs(portalMarks) do resolvedValue:Hide() end
+    for _, resolvedValue in ipairs(questSpotPins) do resolvedValue:Hide() end
     for _, matchRef in ipairs(masks) do matchRef.outer:Hide(); matchRef.inner:Hide() end
     for _, ln in ipairs(pathLines) do ln:Hide() end
     pathFlow = nil
@@ -3376,7 +3626,7 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
             local tagText = DungeonRouteWindow.resolveRowTag(step, d, index)
             rowEntry.tag:SetWidth(0)
             rowEntry.tag:SetText(tagText)
-            local tagWidth = tagText ~= "" and math.min(84, DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 36)) or 0
+            local tagWidth = tagText ~= "" and math.min(92, math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 36)) + 4) or 0
             rowEntry.tag:SetWidth(tagWidth)
             local rowH = math.max(17, DungeonRouteWindow.resolveTextHeight(rowEntry.name, translationHelper(step.name), LIST_CONTENT_W - 43 - tagWidth) + 4)
             rowEntry:SetHeight(rowH)
@@ -3452,15 +3702,24 @@ function DungeonRouteWindow.plotQuestList(d)
             entryKey = entryKey + 1
             local rowEntry = DungeonRouteWindow.resolveQuestRow(entryKey)
             rowEntry.q = priorityQueue
+            if rowEntry.sel then rowEntry.sel:SetShown(unitState.selectedQuest == priorityQueue.id) end
             rowEntry:ClearAllPoints()
             rowEntry:SetPoint("TOPLEFT", 0, coordY)
             local stateEntry = DungeonRouteWindow.resolveQuestStatus(priorityQueue.id)
-            local nameHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.name, ns.QuestTitle(priorityQueue), LIST_CONTENT_W - 54)
             if stateEntry == "done" then rowEntry.status:SetText("|cff55ff55" .. L.Q_DONE .. "|r")
             elseif stateEntry == "active" then rowEntry.status:SetText("|cffffd100" .. L.Q_ACTIVE .. "|r")
             elseif priorityQueue.minLevel and (ns.CoerceSafeNumber(ns.UnwrapSafeValue(UnitLevel, "player")) or 0) < priorityQueue.minLevel then
                 rowEntry.status:SetText("|cffff6666" .. L.Q_MINLEVEL:format(priorityQueue.minLevel) .. "|r")
-            else rowEntry.status:SetText("|cff999999" .. L.Q_MISSING .. "|r") end
+            else
+                local _, preDone, preTotal = DungeonRouteWindow.resolveQuestPrereqs(priorityQueue)
+                if preTotal > 0 and preDone < preTotal then
+                    rowEntry.status:SetText("|cffffaa44" .. (L.Q_PREREQ_SHORT or "Pre %d/%d"):format(preDone, preTotal) .. "|r")
+                else
+                    rowEntry.status:SetText("|cff999999" .. L.Q_MISSING .. "|r")
+                end
+            end
+            local statusW = math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.status, 48))
+            local nameHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.name, ns.QuestTitle(priorityQueue), math.max(90, LIST_CONTENT_W - math.max(54, statusW + 10)))
             local giverHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.giver, translationHelper(priorityQueue.giver), LIST_CONTENT_W - 10)
             local rowHeight = nameHeight + 2 + giverHeight + 6
             rowEntry:SetHeight(rowHeight)
@@ -3501,6 +3760,7 @@ function DungeonRouteWindow.plotNotes(d)
         if not buttonWidget then
             buttonWidget = DungeonRouteWindow.createStyledButton(listContent, "", LIST_CONTENT_W, nil, function(self)
                 unitState.selected = nil
+                unitState.selectedQuest = nil
                 unitState.cardTrash = (unitState.cardTrash == self.index) and nil or self.index
                 ns.RefreshMap()
             end)
@@ -3540,6 +3800,7 @@ function ns.RefreshMap(mapOnly)
     -- Drop a selection left over from another dungeon.
     if unitState.selected and not (d.steps and d.steps[unitState.selected]) then unitState.selected = nil end
     if unitState.cardTrash and not (d.trashGroups and d.trashGroups[unitState.cardTrash]) then unitState.cardTrash = nil end
+    if unitState.selectedQuest and not DungeonRouteWindow.questById(d, unitState.selectedQuest) then unitState.selectedQuest = nil end
     local nextIndex = ns.ResolveNextIncompleteStep(d)
     local page = DungeonRouteWindow.resolveCurrentPage(d)
     local is3D = ns.Map3D and ns.Map3D.Active(d)
@@ -3700,7 +3961,7 @@ function ns.ShowMap(d, auto)
     if not containerFrame then DungeonRouteWindow.createPrimaryWidget() end
     local target = d or unitState.viewed or unitState.current or (ns.SuggestDungeon and ns.SuggestDungeon()) or ns.Dungeons[1]
     if target ~= unitState.viewed then
-        unitState.selected, unitState.cardTrash = nil, nil
+        unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
         unitState.page, unitState.pageManual = nil, false
     end
     unitState.viewed = target
@@ -3723,7 +3984,7 @@ function ns.CycleViewedDungeonRoute(dir)
     for entryKey, d in ipairs(all) do if d == unitState.viewed then entryIndex = entryKey end end
     entryIndex = (entryIndex - 1 + dir) % #all + 1
     unitState.viewed = all[entryIndex]
-    unitState.selected, unitState.cardTrash = nil, nil
+    unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
     unitState.page, unitState.pageManual = nil, false
     ns.RefreshMap()
 end
