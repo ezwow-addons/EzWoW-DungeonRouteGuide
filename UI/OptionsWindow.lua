@@ -160,7 +160,7 @@ local ROUTE_GUIDE_ICON = "Interface\\AddOns\\EzWoW-DungeonRouteGuide\\Media\\ico
 
 function SettingsDialog.cleanColonVal(s)
     if type(s) ~= "string" then return "" end
-    return (s:gsub("%s*:.*$", ""):gsub("%s*%%.*$", ""))
+    return (s:gsub("%s*:.*$", ""):gsub("%s*：.*$", ""):gsub("%s*%%.*$", ""))
 end
 
 function SettingsDialog.buildConfigWindow()
@@ -168,7 +168,7 @@ function SettingsDialog.buildConfigWindow()
     local windowFrame = CreateFrame("Frame", "EzWoW_DungeonRouteGuideConfig", UIParent, "BackdropTemplate")
     -- (taller than the screen: shrunk to fit, Libs/EzWoWGamePad)
     if ns.GamePad and ns.GamePad.KeepOnScreen then ns.GamePad.KeepOnScreen(windowFrame) end
-    windowFrame:SetSize(460, 470)
+    windowFrame:SetSize(460, 496)
     windowFrame:SetPoint("CENTER")
     windowFrame:SetFrameStrata("FULLSCREEN_DIALOG")
     windowFrame:SetToplevel(true)
@@ -350,29 +350,29 @@ function SettingsDialog.buildConfigWindow()
     createStyledCheckbox(18, -198, 180, function() return L.WORLD_LEVELS end,
         function() return ns.db.worldMapLevels end, function(v) ns.db.worldMapLevels = v end,
         function() return L.TIP_WORLD_LEVELS end)
-    createStyledCheckbox(232, -198, 180, function() return SettingsDialog.cleanColonVal(L.OPT_AUTOFLOOR) end,
-        function() return ns.db.autoFloor end, function(v) ns.db.autoFloor = v and true or false; ns.RefreshAll() end,
-        function() return L.TIP_OPT_AUTOFLOOR end)
     createStyledCheckbox(232, -198, 180, function() return L.WORLD_AUTO_ALIGN end,
         function() return ns.db.worldMapAutoAlign ~= false end, function(v)
             ns.db.worldMapAutoAlign = v
             if _G.EzWoWWorldMapDock then _G.EzWoWWorldMapDock:Layout() end
         end,
         function() return L.TIP_WORLD_AUTO_ALIGN end)
-    createStyledCheckbox(18, -224, 180, function() return SettingsDialog.cleanColonVal(L.OPT_EDIT) end,
-        function() return state.edit end, function(v) ns.SetEditMode(v) end,
-        function() return L.TIP_OPT_EDIT end)
+    createStyledCheckbox(18, -224, 180, function() return SettingsDialog.cleanColonVal(L.OPT_AUTOFLOOR) end,
+        function() return ns.db.autoFloor end, function(v) ns.db.autoFloor = v and true or false; ns.RefreshAll() end,
+        function() return L.TIP_OPT_AUTOFLOOR end)
     createStyledCheckbox(232, -224, 180, function() return L.MAP_KEY_DUNGEON end,
         function() return ns.db.mapKeyInDungeon ~= false end, function(v)
             ns.db.mapKeyInDungeon = v
             if ns.UpdateDungeonMapKey then ns.UpdateDungeonMapKey() end
         end,
         function() return L.TIP_MAP_KEY_DUNGEON end)
+    createStyledCheckbox(18, -250, 180, function() return SettingsDialog.cleanColonVal(L.OPT_EDIT) end,
+        function() return state.edit end, function(v) ns.SetEditMode(v) end,
+        function() return L.TIP_OPT_EDIT end)
 
     local alphaLbl = windowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    alphaLbl:SetPoint("TOPLEFT", 20, -262)
+    alphaLbl:SetPoint("TOPLEFT", 20, -288)
     alphaLbl:SetTextColor(unpack(ROUTE_THEME.muted))
-    local alphaMinus = createStyledButton(125, -258, 22, 20, false, function()
+    local alphaMinus = createStyledButton(125, -284, 22, 20, false, function()
         ns.db.alpha = ns.ClampAlpha(math.floor((ns.db.alpha - 0.1) * 20 + 0.5) / 20)
         ns.ApplyAlpha()
         syncCfg()
@@ -383,7 +383,7 @@ function SettingsDialog.buildConfigWindow()
     alphaVal:SetWidth(42)
     alphaVal:SetJustifyH("CENTER")
     alphaVal:SetTextColor(unpack(ROUTE_THEME.text))
-    local alphaPlus = createStyledButton(191, -258, 22, 20, false, function()
+    local alphaPlus = createStyledButton(191, -284, 22, 20, false, function()
         ns.db.alpha = ns.ClampAlpha(math.floor((ns.db.alpha + 0.1) * 20 + 0.5) / 20)
         ns.ApplyAlpha()
         syncCfg()
@@ -391,9 +391,9 @@ function SettingsDialog.buildConfigWindow()
     alphaPlus.label:SetText("+")
 
     local sizeLbl = windowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sizeLbl:SetPoint("TOPLEFT", 236, -262)
+    sizeLbl:SetPoint("TOPLEFT", 236, -288)
     sizeLbl:SetTextColor(unpack(ROUTE_THEME.muted))
-    local sizeMinus = createStyledButton(340, -258, 22, 20, false, function()
+    local sizeMinus = createStyledButton(340, -284, 22, 20, false, function()
         ns.db.mapSize = ns.ClampMapSize((ns.db.mapSize or 380) - 40)
         ns.RebuildMap()
         syncCfg()
@@ -404,28 +404,28 @@ function SettingsDialog.buildConfigWindow()
     sizeVal:SetWidth(48)
     sizeVal:SetJustifyH("CENTER")
     sizeVal:SetTextColor(unpack(ROUTE_THEME.text))
-    local sizePlus = createStyledButton(412, -258, 22, 20, false, function()
+    local sizePlus = createStyledButton(412, -284, 22, 20, false, function()
         ns.db.mapSize = ns.ClampMapSize((ns.db.mapSize or 380) + 40)
         ns.RebuildMap()
         syncCfg()
     end)
     sizePlus.label:SetText("+")
 
-    local sec2 = createSectionDivider(-298)
-    local launchMapBtn = createStyledButton(20, -324, 204, 26, false, function()
+    local sec2 = createSectionDivider(-324)
+    local launchMapBtn = createStyledButton(20, -350, 204, 26, false, function()
         ns.ToggleMap()
     end)
-    local goBtn = createStyledButton(236, -324, 204, 26, false, function()
+    local goBtn = createStyledButton(236, -350, 204, 26, false, function()
         ns.StartEntrance(state.viewed or state.current or ns.Dungeons[1])
     end)
-    local resetProgBtn = createStyledButton(20, -358, 204, 26, false, function()
+    local resetProgBtn = createStyledButton(20, -384, 204, 26, false, function()
         ns.ResetProgress(state.current or state.viewed)
     end)
-    local exportBtn = createStyledButton(236, -358, 204, 26, false, function()
+    local exportBtn = createStyledButton(236, -384, 204, 26, false, function()
         ns.ShowExport()
     end)
 
-    local bottomResetBtn = createStyledButton(20, -406, 204, 28, false, function()
+    local bottomResetBtn = createStyledButton(20, -432, 204, 28, false, function()
         ns.db.frames = {}   -- also clears the world map button position (frames.worldMapTools)
         ns.db.worldMapAutoAlign = true
         ns.db.showIcon = true
@@ -461,7 +461,7 @@ function SettingsDialog.buildConfigWindow()
         GameTooltip:Show()
     end)
     bottomResetBtn:HookScript("OnLeave", GameTooltip_Hide)
-    local donateBtn = createStyledButton(236, -406, 204, 28, true, function()
+    local donateBtn = createStyledButton(236, -432, 204, 28, true, function()
         ns.ShowDonate()
     end)
 

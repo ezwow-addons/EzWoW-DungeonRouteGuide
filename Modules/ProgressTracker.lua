@@ -1029,8 +1029,9 @@ function EzWoW_DungeonRouteGuide_Announce() ns.BroadcastCurrentStepToChat() end
 local mapKeyButton = CreateFrame("Button", "EzWoW_DungeonRouteGuideMapKey", UIParent)
 mapKeyButton:SetSize(1, 1)
 mapKeyButton:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -10, 10)
-mapKeyButton:EnableMouse(false)
 mapKeyButton:SetScript("OnClick", function() if ns.ToggleMap then ns.ToggleMap() end end)
+-- (after the script: setting a click script turns the mouse on; only the key clicks it)
+mapKeyButton:EnableMouse(false)
 local mapKeysSet = ""   -- keys bound to the button now ("M", "M,TAB"...); "" = none
 
 -- the keys wanted now: the world map's keys (M when it has none) inside a known dungeon

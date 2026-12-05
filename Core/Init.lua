@@ -371,34 +371,57 @@ local function useFallback(entityID)
     return false
 end
 
+-- An item is "missing" only when the game says so (no such item, or a failed load). A slow answer is
+-- not: a long loot list is answered a few items at a time, and its last names came after the old
+-- 12 s limit had turned them into "#id (not in this game)" (2026-12-03 user). They stay "loading"
+-- (asked again every few seconds) and show their name the moment it comes.
+local ITEM_RETRY, ITEM_GIVE_UP = 5, 60
+ns.itemSeen, ns.itemRequested = {}, {}
+
+local function itemWaited(entityID)
+    local asked = ns.itemAsked[entityID]
+    if not asked then return 0 end
+    local currentTime = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime)) or 0
+    return currentTime - asked
+end
+
 function ns.ItemState(entityID)
     local displayName = ns.ItemInfo(entityID)
-    if displayName then ns.itemMissing[entityID] = nil; return "ok" end   
+    if displayName then ns.itemMissing[entityID] = nil; return "ok" end
     if ns.itemMissing[entityID] then return useFallback(entityID) and "ok" or "missing" end
-    
+
     local exists = ns.UnwrapSafeValue(C_Item and C_Item.DoesItemExistByID, entityID)
     if ns.IsReadableValue(exists) and exists == false then
         if useFallback(entityID) then return "ok" end
         ns.itemMissing[entityID] = true; return "missing"
     end
-    local currentTime = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime)) or 0
-    local asked = ns.itemAsked[entityID]
-    if not asked then ns.itemAsked[entityID] = currentTime
-    elseif currentTime - asked > ITEM_WAIT then
-        if useFallback(entityID) then return "ok" end
-        ns.itemMissing[entityID] = true; return "missing"
+    if not ns.itemAsked[entityID] then
+        ns.itemAsked[entityID] = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime)) or 0
+    elseif itemWaited(entityID) > ITEM_WAIT and useFallback(entityID) then
+        return "ok"   -- the shipped name meanwhile; the game's own name replaces it when it comes
     end
     return "loading"
 end
 
+-- (an item still unanswered after a minute no longer holds the "loading n/m" bar; its row keeps
+-- saying "loading" and fills in when the answer comes)
 function ns.ItemProgress(ids)
     local settled, missing = 0, 0
     for _, entityID in ipairs(ids or {}) do
         local stateEntry = ns.ItemState(entityID)
-        if stateEntry ~= "loading" then settled = settled + 1 end
+        if stateEntry ~= "loading" or itemWaited(entityID) > ITEM_GIVE_UP then settled = settled + 1 end
         if stateEntry == "missing" then missing = missing + 1 end
     end
     return settled, #(ids or {}), missing
+end
+
+-- The game is asked once per item every few seconds, not on every redraw of a long list.
+function ns.RequestItem(entityID)
+    local currentTime = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime)) or 0
+    local last = ns.itemRequested[entityID]
+    if last and currentTime - last < ITEM_RETRY and currentTime >= last then return end
+    ns.itemRequested[entityID] = currentTime
+    ns.UnwrapSafeValue(C_Item and C_Item.RequestLoadItemDataByID, entityID)
 end
 
 function ns.ItemInfo(entityID)
@@ -406,13 +429,28 @@ function ns.ItemInfo(entityID)
     local displayName, link, quality, _, _, _, _, _, _, iconTex = ns.UnwrapSafeValue(resolveInfo, entityID)
     if not iconTex then iconTex = ns.UnwrapSafeValue((C_Item and C_Item.GetItemIconByID) or GetItemIcon, entityID) end
     if not ns.CoerceSafeString(displayName) then
-        ns.UnwrapSafeValue(C_Item and C_Item.RequestLoadItemDataByID, entityID)
+        ns.RequestItem(entityID)
 
         displayName = ns.UnwrapSafeValue(C_Item and C_Item.GetItemNameByID, entityID)
         quality = quality or ns.UnwrapSafeValue(C_Item and C_Item.GetItemQualityByID, entityID)
     end
     if not ns.IsReadableValue(iconTex) or (type(iconTex) ~= "number" and type(iconTex) ~= "string") then iconTex = nil end
     displayName = ns.CoerceSafeString(displayName)
+    -- a name once shown stays: the client forgets item data now and then, and the row must not
+    -- fall back to "loading" for a moment
+    local seen = ns.itemSeen[entityID]
+    if displayName then
+        if not seen then
+            seen = {}
+            ns.itemSeen[entityID] = seen
+        end
+        seen[1] = displayName
+        seen[2] = ns.CoerceSafeString(link) or seen[2]
+        seen[3] = ns.CoerceSafeNumber(quality) or seen[3]
+        seen[4] = iconTex or seen[4]
+    elseif seen then
+        return seen[1], seen[2], seen[3], iconTex or seen[4]
+    end
     if displayName then
         ns.itemFallback[entityID] = nil
     elseif ns.itemFallback[entityID] then

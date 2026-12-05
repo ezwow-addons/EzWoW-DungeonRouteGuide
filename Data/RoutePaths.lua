@@ -526,7 +526,7 @@ ns.QuestSpots = {
   ["gnomer"] = {
     [2841] = { {name={ko="장치 설계도",en="장치 설계도"},kind="object",page="f4",pos={172.0,177.7},p3={531.2,-670.1,-324.7}} },
     [2904] = { {name={ko="케르노비",en="케르노비"},kind="npc",page="f2",pos={712.8,369.2},p3={538.2,-38.2,-207.4}}, {name={ko="곤경에 빠진 케르노비",en="A Fine Mess"},kind="npc",page="f2",pos={482.9,530.4},p3={618.8,-153.2,-199.1}}, {name={ko="곤경에 빠진 케르노비",en="A Fine Mess"},kind="npc",page="f2",pos={585.5,566.8},p3={637.0,-101.8,-193.9}}, {name={ko="곤경에 빠진 케르노비",en="A Fine Mess"},kind="npc",page="f2",pos={645.8,572.4},p3={639.9,-71.7,-182.6}} },
-    [2929] = { {name={ko="멕기니어 텔마플러그",en="Mekgineer Thermaplugg"},kind="npc",page="f4",pos={171.9,177.8},p3={531.3,-670.2,-324.6}} },
+    [2929] = { {name={ko="기계박사 텔마플러그",en="Mekgineer Thermaplugg"},kind="npc",page="f4",pos={171.9,177.8},p3={531.3,-670.2,-324.6}} },
     [2945] = { {name={ko="삐까뻔쩍세척기 5200",en="삐까뻔쩍세척기 5200"},kind="npc",page="f1",pos={390.3,624.7},p3={513.3,-48.5,-152.7}}, {name={ko="꼬질꼬질한 반지",en="Grime-Encrusted Ring"},kind="npc",page="f2",pos={462.9,331.5},p3={519.3,-163.1,-193.1}} },
     [2951] = { {name={ko="삐까뻔쩍세척기 5200",en="삐까뻔쩍세척기 5200"},kind="npc",page="f1",pos={390.3,624.7},p3={513.3,-48.5,-152.7}}, {name={ko="삐까뻔쩍세척기 5200!",en="The Sparklematic 5200!"},kind="npc",page="f2",pos={462.9,331.5},p3={519.3,-163.1,-193.1}} },
     [2953] = { {name={ko="삐까뻔쩍세척기 재사용",en="More Sparklematic Action"},kind="npc",page="f2",pos={462.9,331.5},p3={519.3,-163.1,-193.1}} },

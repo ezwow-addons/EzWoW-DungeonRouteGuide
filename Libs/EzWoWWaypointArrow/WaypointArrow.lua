@@ -17,7 +17,7 @@ local ADDON_NAME, ns = ...
 local type, pcall, tostring, tonumber, ipairs = type, pcall, tostring, tonumber, ipairs
 local atan2, sqrt, floor, abs = math.atan2 or math.atan, math.sqrt, math.floor, math.abs
 
-local LIB_VERSION = 5
+local LIB_VERSION = 6
 
 local lib = _G.EzWoW_WaypointArrow
 if type(lib) ~= "table" then
@@ -355,7 +355,7 @@ local function labelFor(mapID, x, y)
     return mapName(mapID), nil
 end
 
-function lib.Update()
+local function updateView()
     local f = lib.frame
     if not f then return end
     local tMap, tx, ty = currentWaypoint()
@@ -403,6 +403,44 @@ function lib.Update()
         f.arrow:Hide()
     end
     f.text:SetText(string.format(text("yards"), floor(dist + 0.5)))
+end
+
+-- The window has no box: only the name, the arrow, the distance and the X are
+-- drawn, so only the box around them takes the mouse; the empty sides and the
+-- strip under the distance let clicks through to the world (2026-12-03: the
+-- mouse follows what is drawn).
+local ARROW_HALF, STOP_RIGHT = 24, 24 + 22 + 16
+local function textHalf(fs)
+    local ok, w = pcall(fs.GetStringWidth, fs)
+    w = ok and num(w) or 0
+    if w > 176 then w = 176 end
+    return w / 2
+end
+
+function lib.FitHitArea()
+    local f = lib.frame
+    if not (f and f.SetHitRectInsets) then return end
+    local width = num(f:GetWidth()) or 180
+    local words = textHalf(f.title)
+    local distance = textHalf(f.text)
+    if distance > words then words = distance end
+    local left = words
+    if f.arrow:IsShown() and ARROW_HALF > left then left = ARROW_HALF end
+    local right = words
+    if STOP_RIGHT > right then right = STOP_RIGHT end
+    local insetLeft = floor(width / 2 - left - 2)
+    local insetRight = floor(width / 2 - right - 2)
+    local insetBottom = 0
+    local frameBottom, textBottom = num(f:GetBottom()), num(f.text:GetBottom())
+    if frameBottom and textBottom then insetBottom = floor(textBottom - frameBottom - 2) end
+    f:SetHitRectInsets(insetLeft > 0 and insetLeft or 0, insetRight > 0 and insetRight or 0, 0,
+        insetBottom > 0 and insetBottom or 0)
+end
+
+function lib.Update()
+    updateView()
+    local f = lib.frame
+    if f and f:IsShown() then lib.FitHitArea() end
 end
 
 function lib.Create()

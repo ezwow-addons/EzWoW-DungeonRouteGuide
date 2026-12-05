@@ -369,11 +369,14 @@ function DungeonRouteWindow.stepTooltip(owner, d, index)
         GameTooltip:AddLine(L.LOOT, 1, 0.82, 0)
         for entryKey, entityID in ipairs(step.loot) do
             if entryKey > 12 then GameTooltip:AddLine(("+%d"):format(#step.loot - 12), 0.7, 0.7, 0.7); break end
-            ns.ItemState(entityID)                     -- lets a long-unknown item fall back to its shipped name
+            local itemState = ns.ItemState(entityID)   -- lets a long-unknown item fall back to its shipped name
             local displayName, _, priorityQueue, iconTex = ns.ItemInfo(entityID)
             local textureRegion = iconTex and ("|T" .. iconTex .. ":14:14|t ") or ""
-            GameTooltip:AddLine(textureRegion .. (displayName and (ns.QualityHex(priorityQueue) .. displayName .. "|r") or ("|cff888888#" .. entityID .. " " .. L.LOADING .. "|r")))
-            if not displayName then loading = true end
+            -- no item number while a name loads: "loading", then the name in the same row (2026-12-03 user)
+            local missingItem = not displayName and itemState == "missing"
+            GameTooltip:AddLine(textureRegion .. (displayName and (ns.QualityHex(priorityQueue) .. displayName .. "|r")
+                or ("|cff888888" .. (missingItem and L.ITEM_MISSING or L.LOADING) .. "|r")))
+            if not displayName and not missingItem then loading = true end
         end
     end
     GameTooltip:AddLine(L.CLICK_HINT, 0.5, 0.8, 1, true)
@@ -1739,6 +1742,7 @@ function buildFloorPicker()
     floorList:SetFrameLevel(containerFrame:GetFrameLevel() + 40)
     floorList:SetPoint("TOPLEFT", floorBtn, "BOTTOMLEFT", 0, -2)
     floorList:SetSize(220, 6 * 20 + 8)
+    floorList:EnableMouse(true)   -- a click on the drawn list (between its rows too) stays on it
     for entryKey = 1, 6 do
         local rowEntry = CreateFrame("Button", nil, floorList)
         rowEntry:SetSize(208, 20)
@@ -2356,7 +2360,7 @@ function plotCard(d)
         DungeonRouteWindow.resolveQualityBorder(rowEntry.border, priorityQueue)
         local missingItem = not displayName and ns.ItemState(entityID) == "missing"
         rowEntry.name:SetText(displayName and (ns.QualityHex(priorityQueue) .. displayName .. "|r")
-            or ("|cff888888#" .. entityID .. " " .. (missingItem and L.ITEM_MISSING or L.LOADING) .. "|r"))
+            or ("|cff888888" .. (missingItem and L.ITEM_MISSING or L.LOADING) .. "|r"))
         rowEntry:ClearAllPoints()
         rowEntry:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 0, -(entryKey - 1) * rowH)
         rowEntry:Show()
@@ -3922,6 +3926,7 @@ function ns.ShowWingPicker(candidates)
         wingPicker = CreateFrame("Frame", "EzWoW_DungeonRouteGuideWingPicker", UIParent, "BackdropTemplate")
         DungeonRouteWindow.applyPanelBackdrop(wingPicker, 0.97)
         wingPicker:SetPoint("CENTER")
+        wingPicker:EnableMouse(true)   -- a click on the drawn box stays on it
         ns.UIKit:ElevateModal(wingPicker, 240)
         wingPicker:SetSize(330, 90 + #candidates * 28)
         wingPicker.heading = wingPicker:CreateFontString(nil, "ARTWORK", "GameFontNormal")

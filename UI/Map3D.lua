@@ -549,6 +549,7 @@ function M.Attach(canvasFrame, reset2D)
     modeList:SetFrameStrata("FULLSCREEN_DIALOG")
     modeList:SetPoint("TOPRIGHT", toggleBtn, "BOTTOMRIGHT", 0, -2)
     modeList:SetSize(64, 2 * 20 + 8)
+    modeList:EnableMouse(true)   -- a click on the drawn list (between its rows too) stays on it
     modeList.rows = {}
     for index, is3d in ipairs({ false, true }) do
         local row = CreateFrame("Button", nil, modeList)
