@@ -120,7 +120,7 @@ local ITEM_WAIT = 12
 local SHARED_FORMAT = 2
 -- data fields a shared row may leave out (cleared here too when it does)
 local DUNGEON_OPTIONAL = { "quests", "trash", "trashGroups", "subzones", "resetNames" }
-local STEP_FIELDS = { "id", "n", "kind", "npc", "model", "name", "loot", "quest", "quests", "optional",
+local STEP_FIELDS = { "id", "n", "kind", "npc", "model", "name", "loot", "lootFactions", "quest", "quests", "optional",
     "unconfirmed", "outside", "aliases", "group", "faction" }
 
 local function sharedAPI()

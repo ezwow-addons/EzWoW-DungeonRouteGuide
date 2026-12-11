@@ -36,11 +36,23 @@ local pathDots, pathFlow, pathFlowDriver = {}, nil, nil
 local markBtns, questBtns, entryMark = {}, {}, nil
 local st = { key = nil, k = 0, t = 1, zoom = 1, px = 0, py = 0 }
 local drag
+local cameraPositions = {}
 local lastNext
 
-local function views(d)
+local function dungeonViews(d)
     local v = d and ns.Views3D and ns.Views3D[d.key]
     if v and (v.source == "wmo" or v.source == "terrain") then return v end
+end
+
+local function views(d)
+    local v = dungeonViews(d)
+    local page = ns.state and ns.state.shownPage
+    return v and ((v.regions and v.regions[page]) or v)
+end
+
+function M.HasRegions(d)
+    local v = dungeonViews(d)
+    return v and v.regions ~= nil
 end
 
 function M.Active(d)
@@ -150,12 +162,7 @@ local function questButton(i)
         if W and W.questSpotTooltip and self.d then W.questSpotTooltip(self, self.d, self.qid, self.spot) end
     end)
     b:SetScript("OnLeave", GameTooltip_Hide)
-    b:SetScript("OnClick", function(_, button)
-        if button == "RightButton" then
-            ns.state.selectedQuest = nil
-            ns.RefreshMap()
-        end
-    end)
+    b:SetScript("OnClick", W.clickQuestSpot)
     questBtns[i] = b
     return b
 end
@@ -177,6 +184,7 @@ function M.Draw()
     end
     local selectedIndex = ns.state.selected
     local selectedQuest = ns.state.selectedQuest
+    local questSpot = W and W.focusedQuestSpot and W.focusedQuestSpot(d, selectedQuest)
     local qSpots = selectedQuest and W and W.questSpotsFor and W.questSpotsFor(d, selectedQuest)
     if selectedIndex ~= st.selected and w > 0 and h > 0 then
         st.selected = selectedIndex
@@ -191,11 +199,12 @@ function M.Draw()
             end
         end
     end
-    if selectedQuest ~= st.selectedQuest and w > 0 and h > 0 then
-        st.selectedQuest = selectedQuest
+    if (selectedQuest ~= st.selectedQuest or questSpot ~= st.questSpot) and w > 0 and h > 0 then
+        st.selectedQuest, st.questSpot = selectedQuest, questSpot
         if not selectedIndex and qSpots then
             for _, spot in ipairs(qSpots) do
-                if spot.p3 then
+                if spot.p3 and (not questSpot or spot == questSpot) and W.showQuestSpot(spot, selectedQuest)
+                    and (not M.HasRegions(d) or spot.page == ns.state.shownPage) then
                     local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
                     if x < markSize or x > w - markSize or y < markSize or y > h - markSize then
                         local dx, dy = w / 2 - x, h / 2 - y
@@ -254,7 +263,7 @@ function M.Draw()
             -- Keep separate paths to the same target split across a portal or map transition,
             -- but draw a dashed portal/lift connector so the route does not look randomly broken.
             local gapFromX, gapFromY
-            if previousTo == leg.to and leg.gap and previousX then
+            if previousTo == leg.to and leg.gap and not leg.noGapConnector and previousX then
                 gapFromX, gapFromY = previousX, previousY
             end
             if previousTo ~= leg.to or leg.gap then previousX, previousY = nil, nil end
@@ -374,7 +383,8 @@ function M.Draw()
     local qUsed = 0
     if qSpots then
         for _, spot in ipairs(qSpots) do
-            if spot.p3 then
+            if spot.p3 and W.showQuestSpot(spot, selectedQuest)
+                and (not M.HasRegions(d) or spot.page == ns.state.shownPage) then
                 qUsed = qUsed + 1
                 local qb = questButton(qUsed)
                 local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
@@ -621,6 +631,8 @@ function M.Sync(d, nextIndex)
     end
     toggleBtn:SetShown(hasMode)
     local active = M.Active(d)
+    local keepView = ns.state and ns.state.keep3DView == d
+    if ns.state then ns.state.keep3DView = nil end
     fitBtn:SetShown(active)
     if not v then modeList:Hide() end
     M.SyncModeBox()
@@ -628,13 +640,36 @@ function M.Sync(d, nextIndex)
         frame:Hide()
         return
     end
-    if st.key ~= d.key then
-        st.key = d.key
-        local saved = ns.db.view3dAngle and ns.db.view3dAngle[d.key]
-        st.k = (type(saved) == "table" and tonumber(saved[1]) or 0) % v.n
-        st.t = restoreTilt(v, d.key, saved)
-        st.zoom, st.px, st.py = 1, 0, 0
-        st.selected = nil
+    local cameraKey = d.key
+    local base = dungeonViews(d)
+    if base and v ~= base then cameraKey = d.key .. ":" .. ns.state.shownPage end
+    local focusChanged = ns.state.mapFocusSerial ~= st.focusSerial
+    st.focusSerial = ns.state.mapFocusSerial
+    if st.key ~= cameraKey then
+        if st.key then
+            cameraPositions[st.key] = { k = st.k, t = st.t, zoom = st.zoom, px = st.px, py = st.py }
+        end
+        st.key = cameraKey
+        local camera = cameraPositions[cameraKey]
+        if camera then
+            st.k, st.t = camera.k, camera.t
+            st.zoom, st.px, st.py = camera.zoom, camera.px, camera.py
+        else
+            local saved = ns.db.view3dAngle and ns.db.view3dAngle[cameraKey]
+            st.k = (type(saved) == "table" and tonumber(saved[1]) or 0) % v.n
+            st.t = restoreTilt(v, d.key, saved)
+            st.zoom, st.px, st.py = 1, 0, 0
+        end
+        st.selected, st.selectedQuest, st.questSpot = nil, nil, nil
+        if camera and not focusChanged then
+            local W = ns.DungeonRouteWindow
+            st.selected, st.selectedQuest = ns.state.selected, ns.state.selectedQuest
+            st.questSpot = W and W.focusedQuestSpot and W.focusedQuestSpot(d, st.selectedQuest)
+        end
+    elseif focusChanged then
+        st.selected, st.selectedQuest, st.questSpot = nil, nil, nil
+    elseif keepView then
+        st.selected = ns.state.selected
     end
     frame:Show()
     M.Draw()

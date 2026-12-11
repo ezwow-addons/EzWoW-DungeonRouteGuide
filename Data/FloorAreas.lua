@@ -5,6 +5,12 @@
 local _, ns = ...
 
 local AREAS = {
+  ["hyjal-summit"] = {
+    main = { "Verdant Labyrinth", "신록의 미궁", "Southern Peaks", "남부 봉우리" },
+    caverns = { "The Undergrove", "아랫숲", "Hyjal Caverns", "하이잘 동굴", "The Sunken Monolith", "가라앉은 비석", "Burial Chamber", "매장실" },
+    rootspire = { "The Rootspire", "뿌리의 나선로", "Emerald Antechamber", "에메랄드 전실" },
+    ["dreambound-pinnacle"] = { "Dreambound Pinnacle", "Pinnacle of the Dream", "꿈결속 최정상" },
+  },
   dm = {
     mines = { "Goblin Foundry", "고블린 주물 공장", "Mast Room", "목재 작업장" },
     cove = { "Ironclad Cove", "철갑 동굴" },

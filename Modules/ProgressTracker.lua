@@ -274,6 +274,7 @@ end
 function ns.ResolveRouteStepDisplayTitle(dataEntry, i)
     local buttonWidget = ns.ResolveBossEncounterOrderIndex(dataEntry, i)
     local name = ns.GetLocalizedText(dataEntry.steps[i].name)
+    if not name or name == "" then name = UNKNOWN or "?" end
     if buttonWidget then return buttonWidget .. ". " .. name end
     return ns.FormatRouteStepBadgeTag(dataEntry, i) .. " " .. name
 end
@@ -790,11 +791,22 @@ function DungeonProgressTracker.verifyLoot()
     end
 end
 
-function DungeonProgressTracker.onEncounter(name, success)
-    if not unitState.current then return end
-    if success ~= nil and ns.CoerceSafeNumber(success) ~= 1 then return end
-    local i, step = DungeonProgressTracker.stepByName(unitState.current, name)
-    if i and (step.kind == "boss" or step.kind == "rare") and not ns.IsRouteStepCompleted(unitState.current, i) then ns.SetRouteStepCompleted(unitState.current, i, true, true) end
+function DungeonProgressTracker.onEncounter(name, success, encounterID)
+    local dungeon = unitState.current
+    if not dungeon or (success ~= nil and ns.CoerceSafeNumber(success) ~= 1) then return end
+    encounterID = ns.CoerceSafeNumber(encounterID)
+    if encounterID then
+        for index, step in ipairs(dungeon.steps) do
+            if step.encounterID == encounterID then
+                if not ns.IsRouteStepCompleted(dungeon, index) then ns.SetRouteStepCompleted(dungeon, index, true, true) end
+                return
+            end
+        end
+    end
+    local index, step = DungeonProgressTracker.stepByName(dungeon, name)
+    if index and (step.kind == "boss" or step.kind == "rare") and not ns.IsRouteStepCompleted(dungeon, index) then
+        ns.SetRouteStepCompleted(dungeon, index, true, true)
+    end
 end
 
 -----------------------------------------------------------------------------
@@ -912,7 +924,7 @@ local EVENTS = {
     "PLAYER_TARGET_CHANGED", "UNIT_HEALTH", "NAME_PLATE_UNIT_ADDED",
     "LOOT_OPENED", "ENCOUNTER_END", "BOSS_KILL", "UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "CHAT_MSG_SYSTEM", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
-    "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED",
+    "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "UPDATE_FACTION",
 }
 for _, recordEntry in ipairs(EVENTS) do pcall(eventFrame.RegisterEvent, eventFrame, recordEntry) end
 
@@ -985,14 +997,23 @@ end
 EVENT_DISPATCH_TABLE.QUEST_ACCEPTED = EVENT_DISPATCH_TABLE.QUEST_LOG_UPDATE
 EVENT_DISPATCH_TABLE.QUEST_TURNED_IN = EVENT_DISPATCH_TABLE.QUEST_LOG_UPDATE
 EVENT_DISPATCH_TABLE.QUEST_REMOVED = EVENT_DISPATCH_TABLE.QUEST_LOG_UPDATE
+EVENT_DISPATCH_TABLE.BAG_UPDATE_DELAYED = function()
+    local d = ns.state and ns.state.viewed
+    if d and d.key == "barrow-deeps" and (ns.db.listTab == "quest" or ns.state.selectedQuest) then
+        EVENT_DISPATCH_TABLE.QUEST_LOG_UPDATE()
+    end
+end
+EVENT_DISPATCH_TABLE.BANKFRAME_OPENED = EVENT_DISPATCH_TABLE.BAG_UPDATE_DELAYED
+EVENT_DISPATCH_TABLE.PLAYERBANKSLOTS_CHANGED = EVENT_DISPATCH_TABLE.BAG_UPDATE_DELAYED
+EVENT_DISPATCH_TABLE.UPDATE_FACTION = EVENT_DISPATCH_TABLE.BAG_UPDATE_DELAYED
 EVENT_DISPATCH_TABLE.CHAT_MSG_SYSTEM = DungeonProgressTracker.onSystemMessage
 EVENT_DISPATCH_TABLE.UPDATE_MOUSEOVER_UNIT = function() DungeonProgressTracker.noteInstance("mouseover"); ns.LearnName("mouseover"); DungeonProgressTracker.verifyUnitDeath("mouseover") end
 EVENT_DISPATCH_TABLE.UNIT_TARGET = function(unit)
     unit = ns.CoerceSafeString(unit)
     if unitState.current and unit and unit:find("^party%d$") then DungeonProgressTracker.verifyUnitDeath(unit .. "target") end
 end
-EVENT_DISPATCH_TABLE.ENCOUNTER_END = function(_, name, _, _, success) DungeonProgressTracker.onEncounter(name, success) end
-EVENT_DISPATCH_TABLE.BOSS_KILL = function(_, name) DungeonProgressTracker.onEncounter(name, nil) end
+EVENT_DISPATCH_TABLE.ENCOUNTER_END = function(id, name, _, _, success) DungeonProgressTracker.onEncounter(name, success, id) end
+EVENT_DISPATCH_TABLE.BOSS_KILL = function(id, name) DungeonProgressTracker.onEncounter(name, nil, id) end
 EVENT_DISPATCH_TABLE.PLAYER_REGEN_DISABLED = function()
     unitState.inCombat = true
     if ns.ApplyAlpha then ns.ApplyAlpha() end

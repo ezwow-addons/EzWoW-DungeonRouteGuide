@@ -174,11 +174,15 @@ end
 function ns.StartEntrance(d)
     d = d or unitState.viewed or unitState.current or ns.Dungeons[1]
     if not d then return end
+    local e = EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
+    if not e then
+        ns.Print(L.ENTRANCE_UNKNOWN)
+        return
+    end
     if not windowFrame then EntranceArrowNavigator.createPrimaryWidget() end
     targetKey = d
     windowFrame.title:SetText(translationHelper(d.name))
     windowFrame:Show()
-    local e = EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
     ns.Print(L.ENTRANCE_START:format(translationHelper(d.name)) .. " " .. translationHelper(e.zone) .. (" %.1f, %.1f"):format(e.x, e.y))
     if e.note then ns.Print(translationHelper(e.note)) end
 end

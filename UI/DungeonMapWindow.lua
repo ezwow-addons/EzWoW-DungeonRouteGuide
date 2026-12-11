@@ -363,12 +363,14 @@ function DungeonRouteWindow.stepTooltip(owner, d, index)
     -- the sub-zone players looted the boss in (Modules/EntranceArrow.lua)
     local bossArea = ns.BossAreas and ns.BossAreas.stepArea(d, step)
     if bossArea then GameTooltip:AddLine(L.BOSS_AREA:format(bossArea), 0.55, 0.8, 1, true) end
-    GameTooltip:AddLine(translationHelper(step.tip), 1, 1, 1, true)
-    if step.loot and #step.loot > 0 then
+    local tip = translationHelper(step.tip)
+    if tip and tip ~= "" then GameTooltip:AddLine(tip, 1, 1, 1, true) end
+    local loot = DungeonRouteWindow.visibleStepLoot(step)
+    if loot and #loot > 0 then
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine(L.LOOT, 1, 0.82, 0)
-        for entryKey, entityID in ipairs(step.loot) do
-            if entryKey > 12 then GameTooltip:AddLine(("+%d"):format(#step.loot - 12), 0.7, 0.7, 0.7); break end
+        for entryKey, entityID in ipairs(loot) do
+            if entryKey > 12 then GameTooltip:AddLine(("+%d"):format(#loot - 12), 0.7, 0.7, 0.7); break end
             local itemState = ns.ItemState(entityID)   -- lets a long-unknown item fall back to its shipped name
             local displayName, _, priorityQueue, iconTex = ns.ItemInfo(entityID)
             local textureRegion = iconTex and ("|T" .. iconTex .. ":14:14|t ") or ""
@@ -394,11 +396,25 @@ end
 function DungeonRouteWindow.focusMapPosition(d, pageKey, pos)
     if not pageKey then return end
     unitState.page, unitState.pageManual = pageKey, true
-    local position = pos and navigation[d.key .. "/" .. pageKey]
-    if position then position.x, position.y = pos[1], pos[2] end
+    if pos then
+        unitState.mapFocusSerial = (unitState.mapFocusSerial or 0) + 1
+        local key = d.key .. "/" .. pageKey
+        local position = navigation[key]
+        if position then
+            position.x, position.y = pos[1], pos[2]
+        else
+            navigation[key] = { x = pos[1], y = pos[2], zoom = 1 }
+        end
+    end
 end
 
 function DungeonRouteWindow.stepClick(d, index, button, fromList)
+    local step = d.steps[index]
+    if not fromList and button == "LeftButton" and step and step.floorLink then
+        DungeonRouteWindow.selectFloor(d, step.floorLink)
+        ns.RefreshMap()
+        return
+    end
     if button == "RightButton" then
         ns.SetRouteStepCompleted(d, index, not ns.IsRouteStepCompleted(d, index))
     else
@@ -509,7 +525,9 @@ function DungeonRouteWindow.selectFloor(d, pageKey)
     local geo = d and DungeonRouteWindow.resolveDungeonFloorGeometry(d)
     local offsets = geo and geo ~= d and geo.all and geo.all.offsets
     local fromKey = unitState.shownPage
+    unitState.keep3DView = nil
     if offsets and fromKey and fromKey ~= pageKey and offsets[fromKey] and offsets[pageKey] then
+        unitState.keep3DView = d
         local fromNav = navigation[d.key .. "/" .. fromKey]
         if fromNav then
             local a, b = offsets[fromKey], offsets[pageKey]
@@ -904,6 +922,7 @@ function DungeonRouteWindow.resolveLink(entryKey)
     leftPos:SetScript("OnClick", function(self)
         if not self.toPage then return end
         DungeonRouteWindow.selectFloor(unitState.viewed, self.toPage)
+        if self.toPos then DungeonRouteWindow.focusMapPosition(unitState.viewed, self.toPage, self.toPos) end
         GameTooltip_Hide(); ns.RefreshMap()
     end)
     links[entryKey] = leftPos
@@ -1036,7 +1055,7 @@ function DungeonRouteWindow.locateQuestSteps(d, qid)
     return firstIdx, (#names > 0 and table.concat(names, ", ") or nil)
 end
 
-function DungeonRouteWindow.launchQuestInMapFinder(priorityQueue)
+function DungeonRouteWindow.launchQuestInMapFinder(priorityQueue, npcName)
     if not priorityQueue then return end
     local qName = (priorityQueue.name and (translationHelper(priorityQueue.name) or priorityQueue.name.ko or priorityQueue.name.en)) or ns.QuestTitle(priorityQueue)
     if not qName or qName == "" then return end
@@ -1051,7 +1070,8 @@ function DungeonRouteWindow.launchQuestInMapFinder(priorityQueue)
         pcall(C_Map.OpenWorldMap)
     end
     if _G.SlashCmdList and type(_G.SlashCmdList.EZWOWMAPFINDER) == "function" then
-        pcall(_G.SlashCmdList.EZWOWMAPFINDER, "Q " .. qName)
+        local npc = npcName and translationHelper(npcName)
+        pcall(_G.SlashCmdList.EZWOWMAPFINDER, npc and ("N " .. npc) or ("Q " .. qName))
     end
 end
 
@@ -1101,6 +1121,300 @@ function DungeonRouteWindow.questSpotTooltip(owner, d, qid, spot)
     GameTooltip:Show()
 end
 
+function DungeonRouteWindow.liveQuestObjectives(questID)
+    local objectives = ns.UnwrapSafeValue(C_QuestLog and C_QuestLog.GetQuestObjectives, questID)
+    if ns.IsReadableValue(objectives) and type(objectives) == "table" then return objectives end
+    return {}
+end
+
+local function questReady(questID)
+    return ns.IsTruthySafeValue(ns.UnwrapSafeValue(C_QuestLog and C_QuestLog.IsComplete, questID))
+end
+
+local function itemCount(itemID, includeBank)
+    return ns.CoerceSafeNumber(ns.UnwrapSafeValue((C_Item and C_Item.GetItemCount) or GetItemCount, itemID, includeBank))
+end
+
+local function itemInBank(itemID, carried)
+    if carried ~= 0 then return false end
+    local total = itemCount(itemID, true)
+    return total ~= nil and total > 0
+end
+
+local function questObjectiveDone(objective)
+    if ns.IsTruthySafeValue(objective.finished) then return true end
+    local have = ns.CoerceSafeNumber(objective.numFulfilled)
+    local want = ns.CoerceSafeNumber(objective.numRequired)
+    return have ~= nil and want ~= nil and want > 0 and have >= want
+end
+
+local BARROW_SHARDS = { 277172, 277175, 277174, 277178, 277179 }
+local WARDENS_BROOCH, CORRUPTED_GEMSTONE, INTRICATE_FILIGREE = 277136, 277154, 277153
+local HONORED_REACTION = 6
+
+function DungeonRouteWindow.barrowBroochProgress()
+    local first = DungeonRouteWindow.resolveQuestStatus(96265)
+    local followup = DungeonRouteWindow.resolveQuestStatus(96266)
+    local out = {
+        first = first,
+        followup = followup,
+        brooch = itemCount(WARDENS_BROOCH, false),
+        gemstone = itemCount(CORRUPTED_GEMSTONE, false),
+        filigree = itemCount(INTRICATE_FILIGREE, false),
+        materials = {},
+    }
+    out.inBank = itemInBank(WARDENS_BROOCH, out.brooch)
+    out.gemstoneInBank = first ~= "done" and itemInBank(CORRUPTED_GEMSTONE, out.gemstone)
+    out.filigreeInBank = followup == "active" and itemInBank(INTRICATE_FILIGREE, out.filigree)
+    if first ~= "missing" or followup ~= "missing" or (out.gemstone and out.gemstone > 0)
+        or out.gemstoneInBank or (out.brooch and out.brooch > 0) or out.inBank then
+        out.shards = #BARROW_SHARDS
+        out.combined = true
+    else
+        local collected = 0
+        for _, id in ipairs(BARROW_SHARDS) do
+            local count = itemCount(id, false)
+            if not count then collected = nil; break end
+            if count > 0 then collected = collected + 1 end
+        end
+        out.shards = collected
+    end
+    local faction = ns.UnwrapSafeValue(C_Reputation and C_Reputation.GetFactionDataByID, 2819)
+    if ns.IsReadableValue(faction) and type(faction) == "table" then
+        out.reaction = ns.CoerceSafeNumber(faction.reaction)
+        local current = ns.CoerceSafeNumber(faction.currentStanding)
+        local lo = ns.CoerceSafeNumber(faction.currentReactionThreshold)
+        local hi = ns.CoerceSafeNumber(faction.nextReactionThreshold)
+        if current and lo and hi and hi > lo then out.reputation = ("%d/%d"):format(current - lo, hi - lo) end
+    end
+    if followup == "active" then
+        out.turnIn = questReady(96266)
+        for _, objective in ipairs(DungeonRouteWindow.liveQuestObjectives(96266)) do
+            if ns.IsReadableValue(objective) and type(objective) == "table" then
+                local what = ns.CoerceSafeString(objective.text)
+                if what and not questObjectiveDone(objective) then
+                    out.materials[#out.materials + 1] = what
+                end
+            end
+        end
+    end
+    return out
+end
+
+function DungeonRouteWindow.barrowBroochText(q, state)
+    local unknown = L.Q_GOAL_UNKNOWN or "Progress unavailable"
+    if q.id == 96265 then
+        if state.first == "done" then return L.BROOCH_GEM_TURNED_IN end
+        if state.gemstoneInBank and not questReady(q.id) then return L.BROOCH_GEM_BANK end
+        if state.first == "active" then return L.BROOCH_GEM_RETURN end
+        if state.gemstone and state.gemstone > 0 then return L.BROOCH_GEM_USE end
+        return state.shards and L.BROOCH_SHARDS:format(state.shards, #BARROW_SHARDS) or unknown
+    end
+    if state.brooch and state.brooch > 0 then return L.BROOCH_CARRIED end
+    if state.inBank then return L.BROOCH_BANK end
+    local phase = state.followup == "done" and L.BROOCH_CHECK_BAGS
+        or state.turnIn and L.BROOCH_TURN_IN
+        or state.followup == "active" and L.BROOCH_COLLECT
+        or state.first == "done" and L.BROOCH_ACCEPT
+        or L.BROOCH_START_FIRST
+    local rank = state.reaction and ns.CoerceSafeString(_G["FACTION_STANDING_LABEL" .. state.reaction]) or unknown
+    if state.reputation then rank = rank .. " " .. state.reputation end
+    local filigree = state.filigree and (state.filigree > 0 and L.Q_DONE
+        or state.filigreeInBank and L.BROOCH_FILIGREE_BANK
+        or state.reaction and (state.reaction < HONORED_REACTION and L.BROOCH_FILIGREE_HONORED
+            or L.BROOCH_FILIGREE_NEEDED)) or unknown
+    local lines = { phase, L.BROOCH_WATCHERS:format(rank), L.BROOCH_FILIGREE:format(filigree) }
+    if not state.turnIn and #state.materials > 0 then lines[#lines + 1] = table.concat(state.materials, "\n") end
+    return table.concat(lines, "\n")
+end
+
+function DungeonRouteWindow.questSpotState(q, spot, status, objectives, brooch)
+    if spot.item then
+        if brooch and brooch.combined then return "done" end
+        local count = itemCount(spot.item, false)
+        if count then return count > 0 and "done" or "pending" end
+    end
+    if not spot.match then return "unknown" end
+    if status == "done" or (status == "active" and questReady(q.id)) then return "done" end
+    local function objectiveState(objective)
+        local have = ns.CoerceSafeNumber(objective.numFulfilled)
+        local want = ns.CoerceSafeNumber(objective.numRequired)
+        if questObjectiveDone(objective) then return "done" end
+        if ns.IsReadableValue(objective.finished) or (have and want and want > 0) then return "pending" end
+        return "unknown"
+    end
+    for _, objective in ipairs(objectives) do
+        if ns.IsReadableValue(objective) and type(objective) == "table" then
+            local label = ns.CoerceSafeString(objective.text)
+            if label then
+                label = label:lower()
+                for _, match in ipairs(spot.match) do
+                    if label:find(match:lower(), 1, true) then
+                        return objectiveState(objective)
+                    end
+                end
+            end
+        end
+    end
+    if spot.objective and #objectives == spot.objectiveCount then
+        local objective = objectives[spot.objective]
+        if ns.IsReadableValue(objective) and type(objective) == "table" then return objectiveState(objective) end
+    end
+    return "unknown"
+end
+
+function DungeonRouteWindow.questGoalRows(d, q, status, brooch)
+    local spots = DungeonRouteWindow.questSpotsFor(d, q.id)
+    local objectives = status == "active" and DungeonRouteWindow.liveQuestObjectives(q.id) or {}
+    local rows = {}
+    for _, spot in ipairs(spots or {}) do
+        if DungeonRouteWindow.showQuestSpot(spot, q.id, status, brooch) then
+            rows[#rows + 1] = { spot = spot, state = spot.phase and "pending"
+                or DungeonRouteWindow.questSpotState(q, spot, status, objectives, brooch) }
+        end
+    end
+    return rows
+end
+
+function DungeonRouteWindow.showQuestSpot(spot, questID, status, brooch)
+    if not spot.phase then return true end
+    if spot.phase == "unlock" then
+        local carried = brooch and brooch.brooch or itemCount(WARDENS_BROOCH, false)
+        return carried ~= nil and carried > 0
+    end
+    status = status or DungeonRouteWindow.resolveQuestStatus(questID)
+    return (spot.phase == "accept" and status == "missing"
+            and (not spot.requires or DungeonRouteWindow.resolveQuestStatus(spot.requires) == "done"))
+        or (spot.phase == "turnin" and status == "active" and questReady(questID))
+end
+
+function DungeonRouteWindow.nextQuestSpot(rows)
+    local pending, unknown
+    for _, row in ipairs(rows) do
+        if row.spot.phase == "turnin" then return row.spot end
+        if row.state == "pending" and not pending then pending = row.spot end
+        if row.state == "unknown" and not unknown then unknown = row.spot end
+    end
+    return pending or unknown
+end
+
+function DungeonRouteWindow.focusedQuestSpot(d, questID)
+    local focus = unitState.questFocus
+    if focus and focus.d == d and focus.id == questID then return focus.spot end
+end
+
+function DungeonRouteWindow.focusQuestGoal(d, q, spot, follow)
+    unitState.selectedQuest, unitState.cardTrash = q.id, nil
+    unitState.questFocus = (spot or follow) and { d = d, id = q.id, spot = spot, follow = follow } or nil
+    unitState.selected = nil
+    if spot then DungeonRouteWindow.focusMapPosition(d, spot.page, spot.pos) end
+end
+
+function DungeonRouteWindow.questGuideStage(d, q)
+    local status = DungeonRouteWindow.resolveQuestStatus(q.id)
+    if status == "missing" and d.key == "hyjal-summit" then
+        for i = #d.quests, 1, -1 do
+            local previous = d.quests[i]
+            if previous.nextQuest == q.id then
+                local previousStatus = DungeonRouteWindow.resolveQuestStatus(previous.id)
+                if previousStatus == "done" then break end
+                q, status = previous, previousStatus
+                if status == "active" then break end
+            end
+        end
+    end
+    if status == "done" and q.nextQuest then
+        local nextID = q.nextQuest
+        for _, followup in ipairs(d.quests or {}) do
+            if followup.id == nextID then
+                local nextStatus = DungeonRouteWindow.resolveQuestStatus(nextID)
+                if nextStatus ~= "done" then
+                    q, status = followup, nextStatus
+                    break
+                end
+                nextID = followup.nextQuest
+            end
+        end
+    end
+    return q, status
+end
+
+function DungeonRouteWindow.updateTrackedQuest(d, focus)
+    local q = DungeonRouteWindow.questById(d, focus.id)
+    if not q then return end
+    local stage, status = DungeonRouteWindow.questGuideStage(d, q)
+    local rows = DungeonRouteWindow.questGoalRows(d, stage, status)
+    local spot = DungeonRouteWindow.nextQuestSpot(rows)
+    if stage.id ~= focus.id or spot ~= focus.spot then
+        DungeonRouteWindow.focusQuestGoal(d, stage, spot, status ~= "done")
+    end
+end
+
+function DungeonRouteWindow.clickQuestSpot(pin, button)
+    if button == "RightButton" then
+        unitState.selectedQuest, unitState.questFocus = nil, nil
+    elseif button == "LeftButton" then
+        local q = DungeonRouteWindow.questById(pin.d, pin.qid)
+        if not (q and pin.spot) then return end
+        DungeonRouteWindow.focusQuestGoal(pin.d, q, pin.spot)
+    else
+        return
+    end
+    ns.RefreshMap()
+end
+
+function DungeonRouteWindow.activateQuestGoal(d, q)
+    if not d then return end
+    local status
+    q, status = DungeonRouteWindow.questGuideStage(d, q)
+    local barrow = d.key == "barrow-deeps" and (q.id == 96265 or q.id == 96266)
+    local brooch = barrow and DungeonRouteWindow.barrowBroochProgress() or nil
+    if brooch and q.id == 96266 and status == "missing" and brooch.first ~= "done"
+        and not ((brooch.brooch and brooch.brooch > 0) or brooch.inBank) then
+        local first = DungeonRouteWindow.questById(d, 96265)
+        if first then q, status = first, brooch.first end
+    end
+    local rows = DungeonRouteWindow.questGoalRows(d, q, status, brooch)
+    local stepIdx = DungeonRouteWindow.locateQuestSteps(d, q.id)
+    local spot = DungeonRouteWindow.nextQuestSpot(rows)
+    if spot and stepIdx and not (barrow or spot.match or spot.phase) then
+        spot, rows = nil, {}
+    end
+    if spot then
+        DungeonRouteWindow.focusQuestGoal(d, q, spot, d.key == "hyjal-summit")
+    elseif brooch then
+        DungeonRouteWindow.focusQuestGoal(d, q)
+        if q.id == 96265 and brooch.first == "active"
+            and (not brooch.gemstoneInBank or questReady(q.id)) then
+            DungeonRouteWindow.launchQuestInMapFinder(q, q.finish and q.finish.name)
+        elseif q.id == 96266 and not brooch.inBank then
+            if brooch.turnIn or (brooch.first == "done" and brooch.followup == "missing") then
+                DungeonRouteWindow.launchQuestInMapFinder(q, q.start and q.start.name)
+            elseif brooch.followup == "active" and brooch.filigree == 0 and not brooch.filigreeInBank
+                and brooch.reaction and brooch.reaction >= HONORED_REACTION then
+                DungeonRouteWindow.launchQuestInMapFinder(q, { ko = "넬란나 킨아이", en = "Nelanna Keeneye" })
+            end
+        end
+    elseif status == "active" and questReady(q.id) and q.finish then
+        DungeonRouteWindow.focusQuestGoal(d, q)
+        DungeonRouteWindow.launchQuestInMapFinder(q, q.finish.name)
+    elseif #rows > 0 then
+        DungeonRouteWindow.focusQuestGoal(d, q)
+        if q.finish then DungeonRouteWindow.launchQuestInMapFinder(q) end
+    else
+        DungeonRouteWindow.focusQuestGoal(d, q)
+        unitState.selected = stepIdx
+        if stepIdx then
+            local pageKey, pos = DungeonRouteWindow.stepGeo(d, stepIdx)
+            DungeonRouteWindow.focusMapPosition(d, pageKey, pos)
+        else
+            DungeonRouteWindow.launchQuestInMapFinder(q)
+        end
+    end
+    ns.RefreshMap()
+end
+
+
 function DungeonRouteWindow.resolveQuestRow(entryKey)
     local rowEntry = qrows[entryKey]
     if rowEntry then return rowEntry end
@@ -1134,7 +1448,7 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
         if questModFrame.RegisterEvent then
             questModFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
             questModFrame:SetScript("OnEvent", function(_, _, key)
-                if (key == "LSHIFT" or key == "RSHIFT") and hoveredQuestRow and hoveredQuestRow.q
+                if (key == "LSHIFT" or key == "RSHIFT") and hoveredQuestRow and hoveredQuestRow.q and type(hoveredQuestRow.goal) ~= "table"
                     and (not hoveredQuestRow.IsShown or hoveredQuestRow:IsShown())
                     and GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(hoveredQuestRow)) then
                     DungeonRouteWindow.showQuestRowTooltip(hoveredQuestRow)
@@ -1145,7 +1459,11 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
     rowEntry:SetScript("OnEnter", function(self)
         if not self.q then return end
         hoveredQuestRow = self
-        DungeonRouteWindow.showQuestRowTooltip(self)
+        if type(self.goal) == "table" then
+            DungeonRouteWindow.questSpotTooltip(self, unitState.viewed, self.q.id, self.goal)
+        else
+            DungeonRouteWindow.showQuestRowTooltip(self)
+        end
     end)
     rowEntry:SetScript("OnLeave", function(self)
         if hoveredQuestRow == self then hoveredQuestRow = nil end
@@ -1158,33 +1476,11 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
             return
         end
         local d = unitState.viewed
-        local stepIdx = DungeonRouteWindow.locateQuestSteps(d, self.q.id)
-        local spots = DungeonRouteWindow.questSpotsFor and DungeonRouteWindow.questSpotsFor(d, self.q.id) or nil
-        if stepIdx or (spots and #spots > 0) then
-            if unitState.selectedQuest == self.q.id then
-                unitState.selectedQuest = nil
-                if stepIdx and unitState.selected == stepIdx then unitState.selected = nil end
-                ns.RefreshMap()
-                return
-            end
-            unitState.selectedQuest = self.q.id
-            unitState.cardTrash = nil
-            if stepIdx then
-                unitState.selected = stepIdx
-                local pageKey, pos = DungeonRouteWindow.stepGeo(d, stepIdx)
-                DungeonRouteWindow.focusMapPosition(d, pageKey, pos)
-            else
-                unitState.selected = nil
-                for _, sp in ipairs(spots) do
-                    if sp.page and sp.pos then
-                        DungeonRouteWindow.focusMapPosition(d, sp.page, sp.pos)
-                        break
-                    end
-                end
-            end
+        if type(self.goal) == "table" then
+            DungeonRouteWindow.focusQuestGoal(d, self.q, self.goal)
             ns.RefreshMap()
         else
-            DungeonRouteWindow.launchQuestInMapFinder(self.q)
+            DungeonRouteWindow.activateQuestGoal(d, self.q)
         end
     end)
     qrows[entryKey] = rowEntry
@@ -1492,7 +1788,8 @@ function DungeonRouteWindow.layoutWindowRegions()
     -- the dungeon box has one size for every dungeon (DD_W; 2026-11-28 user), never running under the header buttons;
     -- a dungeon with several areas puts the area box and the next-objective tag right beside it on the same row
     -- ("한줄로"): when the row is tight they use their short forms (plotFloors)
-    local floors = not is3D and d and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) >= 2
+    local supportsAreas = not is3D or (ns.Map3D.HasRegions and ns.Map3D.HasRegions(d))
+    local floors = supportsAreas and d and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) >= 2
     local floorRow, floorRoom, floorBox = false, 0, 0
     local headerLeft = DungeonRouteWindow.layoutHeaderButtons(w, CW)
     if dropdown and DungeonRouteWindow.headerButtons then
@@ -1790,7 +2087,9 @@ end
 
 plotFloors = function(d, page)
     local pages = DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}
-    if #pages < 2 or not page or (ns.Map3D and ns.Map3D.Active(d)) then
+    local map3D = ns.Map3D
+    local hideAreas = map3D and map3D.Active(d) and not (map3D.HasRegions and map3D.HasRegions(d))
+    if #pages < 2 or not page or hideAreas then
         floorNext.hasNext = false
         floorBtn:Hide(); floorNext:Hide(); floorList:Hide()
         return
@@ -2287,6 +2586,19 @@ function DungeonRouteWindow.assignCardModel(step)
     cardLayout.noModel:SetShown(not isCallOk)
 end
 
+function DungeonRouteWindow.visibleStepLoot(step)
+    local loot = step and step.loot
+    if not loot or not step.lootFactions then return loot end
+    local faction = ns.CoerceSafeString(ns.UnwrapSafeValue(UnitFactionGroup, "player"))
+    if not faction then return loot end
+    local visible = {}
+    for _, item in ipairs(loot) do
+        local requiredFaction = step.lootFactions[item]
+        if not requiredFaction or requiredFaction == faction then visible[#visible + 1] = item end
+    end
+    return visible
+end
+
 function plotCard(d)
     local index = unitState.selected
     local step = index and d.steps[index]
@@ -2314,8 +2626,8 @@ function plotCard(d)
         cardLayout.mbg:Show()
         DungeonRouteWindow.assignCardModel(step)
         cardLayout.lootLabel:ClearAllPoints(); cardLayout.lootLabel:SetPoint("TOPLEFT", cardLayout.mbg, "BOTTOMLEFT", 2, -8)
-        cardLayout.lootLabel:SetText(L.LOOT .. ((step.loot and #step.loot > 0) and (" (%d)"):format(#step.loot) or ""))
-        ids, top = step.loot or {}, 44 + MODEL_H
+        ids, top = DungeonRouteWindow.visibleStepLoot(step) or {}, 44 + MODEL_H
+        cardLayout.lootLabel:SetText(L.LOOT .. (#ids > 0 and (" (%d)"):format(#ids) or ""))
     end
     local from = radioOptionGroup and radioOptionGroup.from
     local rowH = from and 30 or 21
@@ -2536,7 +2848,7 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
             klVal = klVal + 1
             local leftPos = DungeonRouteWindow.resolveLink(klVal)
             leftPos.label = translationHelper(lnVal.text)
-            leftPos.toPage = lnVal.toPage
+            leftPos.toPage, leftPos.toPos = lnVal.toPage, lnVal.toPos
             leftPos.approx = lnVal.approx
             local dest = DungeonRouteWindow.resolvePageByKey(greenVal, lnVal.toPage)
             local nameText = (dest and dest.name and translationHelper(dest.name)) or (lnVal.to and translationHelper(lnVal.to)) or ""
@@ -2601,12 +2913,7 @@ function DungeonRouteWindow.resolveQuestSpotPin(i)
         DungeonRouteWindow.questSpotTooltip(self, self.d, self.qid, self.spot)
     end)
     pin:SetScript("OnLeave", GameTooltip_Hide)
-    pin:SetScript("OnClick", function(_, button)
-        if button == "RightButton" then
-            unitState.selectedQuest = nil
-            ns.RefreshMap()
-        end
-    end)
+    pin:SetScript("OnClick", DungeonRouteWindow.clickQuestSpot)
     questSpotPins[i] = pin
     return pin
 end
@@ -2627,10 +2934,12 @@ function DungeonRouteWindow.plotQuestSpots(d, page, sc)
                     pos = { spot.pos[1] * t[3] + t[1], spot.pos[2] * t[3] + t[2] }
                 end
             end
-            if pos and DungeonRouteWindow.inView(pos) then
+            if pos and DungeonRouteWindow.inView(pos) and DungeonRouteWindow.showQuestSpot(spot, qid) then
                 shown = shown + 1
                 local pin = DungeonRouteWindow.resolveQuestSpotPin(shown)
                 pin.d, pin.qid, pin.spot = d, qid, spot
+                local focused = DungeonRouteWindow.focusedQuestSpot(d, qid)
+                pin.ring:SetAlpha((not focused or focused == spot) and 1 or 0.5)
                 DungeonRouteWindow.updateWidgetAnchorPosition(pin, sc, pos)
                 local atlas = spot.kind == "npc" and MARK_ATLAS.npc or QUEST_BADGE_ATLAS
                 if not DungeonRouteWindow.setMarkAtlas(pin.icon, atlas) then
@@ -2774,7 +3083,7 @@ end
 local flowLines = {}
 function DungeonRouteWindow.plotFlowLines(d, page, sc)
     local entryKey = 0
-    if page and page.flow then
+    if page and page.flow and not d.raidSize then
         local greenVal = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
         local prev
         for _, index in ipairs(greenVal.order or {}) do
@@ -3095,6 +3404,12 @@ end
 -- thickens its way), else the next step when a leg goes there, else the first unfinished leg's step.
 -- The second value is true for a picked step: its leg stays bright even when it is done.
 function DungeonRouteWindow.pathCurrentTo(d, legs, nextIndex, byId)
+    local focus = DungeonRouteWindow.focusedQuestSpot and DungeonRouteWindow.focusedQuestSpot(d, unitState.selectedQuest)
+    if focus and focus.step then
+        for _, leg in ipairs(legs) do
+            if leg.to == focus.step then return focus.step, true end
+        end
+    end
     local picked = unitState.selected and d.steps[unitState.selected]
     if picked then
         for _, leg in ipairs(legs) do
@@ -3164,7 +3479,7 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                                 alpha = done and 0.22 or (current and 0.95 or 0.55), width = current and 4 or 2 }
                 -- The dashed connector is a hint for a route that leaves this map and returns to it.
                 local was = lastEnd[leg.to]
-                if was then
+                if was and not leg.noGapConnector then
                     local gx, gy = pts[1] - was[1], pts[2] - was[2]
                     if gx * gx + gy * gy > BRIDGE_MIN_PX * BRIDGE_MIN_PX then
                         queue(was[1], was[2], pts[1], pts[2], style, true, true)
@@ -3668,15 +3983,18 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
     local floorStep = (multiFloor and unitState.shownPage) and DungeonRouteWindow.resolveFirstStepOnPage(d, unitState.shownPage) or nil
     -- an area whose steps are all done shows the next target, like its bright way (2026-11-28)
     if floorStep and nextIndex and ns.IsRouteStepCompleted(d, floorStep) then floorStep = nil end
-    local index = unitState.selected or floorStep or nextIndex
+    local index = (d.steps[unitState.selected] and unitState.selected) or floorStep or nextIndex
     local step = index and d.steps[index]
+    local trashName = tgVal and (translationHelper(tgVal.name) or L.TRASH_ALL)
     tipText:ClearAllPoints()
     tipText:SetPoint("TOPLEFT", 4, coordY - 6)
     local text
     if tgVal then
-        text = "|cffffd100" .. translationHelper(tgVal.name) .. "|r\n" .. L.TRASH_TIP:format(#tgVal.loot)
-    elseif index then
-        text = "|cffffd100" .. ns.ResolveRouteStepDisplayTitle(d, index) .. "|r\n" .. translationHelper(step.tip)
+        text = "|cffffd100" .. trashName .. "|r\n" .. L.TRASH_TIP:format(#tgVal.loot)
+    elseif step then
+        text = "|cffffd100" .. ns.ResolveRouteStepDisplayTitle(d, index) .. "|r"
+        local tip = translationHelper(step.tip)
+        if tip and tip ~= "" then text = text .. "\n" .. tip end
         local bossArea = ns.BossAreas and ns.BossAreas.stepArea(d, step)
         if bossArea then text = text .. "\n|cff8cccff" .. L.BOSS_AREA:format(bossArea) .. "|r" end
     else
@@ -3686,8 +4004,12 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
     lootBar:ClearAllPoints()
     lootBar:SetPoint("TOPLEFT", 0, coordY)
     local used
-    if tgVal then used = DungeonRouteWindow.plotLoot(tgVal.loot, L.LOOT .. " · " .. translationHelper(tgVal.name), tgVal.from)
-    else used = DungeonRouteWindow.plotLoot(step and step.loot, L.LOOT .. (step and (" · " .. translationHelper(step.name)) or "")) end
+    if tgVal then
+        used = DungeonRouteWindow.plotLoot(tgVal.loot, L.LOOT .. " · " .. trashName, tgVal.from)
+    else
+        local lootName = step and translationHelper(step.name)
+        used = DungeonRouteWindow.plotLoot(DungeonRouteWindow.visibleStepLoot(step), L.LOOT .. (lootName and (" · " .. lootName) or ""))
+    end
     DungeonRouteWindow.finishList(-coordY + used + 8)
     tipText:Show()
     for subIndex = 1, #qrows do qrows[subIndex]:Hide() end
@@ -3701,16 +4023,19 @@ function DungeonRouteWindow.plotQuestList(d)
     tipText:Hide()
     DungeonRouteWindow.plotLoot(nil)
     local coordY, entryKey = 0, 0
+    local brooch = d.key == "barrow-deeps" and DungeonRouteWindow.barrowBroochProgress() or nil
     for _, priorityQueue in ipairs(d.quests or {}) do
         if ns.IsRouteStepVisibleOnFloor(priorityQueue) then
             entryKey = entryKey + 1
             local rowEntry = DungeonRouteWindow.resolveQuestRow(entryKey)
-            rowEntry.q = priorityQueue
+            rowEntry.q, rowEntry.goal = priorityQueue, nil
             if rowEntry.sel then rowEntry.sel:SetShown(unitState.selectedQuest == priorityQueue.id) end
             rowEntry:ClearAllPoints()
             rowEntry:SetPoint("TOPLEFT", 0, coordY)
             local stateEntry = DungeonRouteWindow.resolveQuestStatus(priorityQueue.id)
             if stateEntry == "done" then rowEntry.status:SetText("|cff55ff55" .. L.Q_DONE .. "|r")
+            elseif stateEntry == "active" and questReady(priorityQueue.id) then
+                rowEntry.status:SetText("|cff55ff55" .. L.Q_READY_TURN_IN .. "|r")
             elseif stateEntry == "active" then rowEntry.status:SetText("|cffffd100" .. L.Q_ACTIVE .. "|r")
             elseif priorityQueue.minLevel and (ns.CoerceSafeNumber(ns.UnwrapSafeValue(UnitLevel, "player")) or 0) < priorityQueue.minLevel then
                 rowEntry.status:SetText("|cffff6666" .. L.Q_MINLEVEL:format(priorityQueue.minLevel) .. "|r")
@@ -3724,11 +4049,40 @@ function DungeonRouteWindow.plotQuestList(d)
             end
             local statusW = math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.status, 48))
             local nameHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.name, ns.QuestTitle(priorityQueue), math.max(90, LIST_CONTENT_W - math.max(54, statusW + 10)))
-            local giverHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.giver, translationHelper(priorityQueue.giver), LIST_CONTENT_W - 10)
+            local description = translationHelper(priorityQueue.giver)
+            if brooch and (priorityQueue.id == 96265 or priorityQueue.id == 96266) then
+                local preparation = DungeonRouteWindow.barrowBroochText(priorityQueue, brooch)
+                if preparation then description = preparation .. "\n" .. (description or "") end
+            end
+            local giverHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.giver, description, LIST_CONTENT_W - 10)
             local rowHeight = nameHeight + 2 + giverHeight + 6
             rowEntry:SetHeight(rowHeight)
             coordY = coordY - rowHeight
             rowEntry:Show()
+            if unitState.selectedQuest == priorityQueue.id then
+                for _, entry in ipairs(DungeonRouteWindow.questGoalRows(d, priorityQueue, stateEntry, brooch)) do
+                    entryKey = entryKey + 1
+                    local goal = DungeonRouteWindow.resolveQuestRow(entryKey)
+                    goal.q, goal.goal = priorityQueue, entry.spot
+                    goal.sel:SetShown(DungeonRouteWindow.focusedQuestSpot(d, priorityQueue.id) == entry.spot)
+                    goal:ClearAllPoints()
+                    goal:SetPoint("TOPLEFT", 0, coordY)
+                    if entry.state == "done" then
+                        goal.status:SetText("|cff55ff55" .. L.Q_DONE .. "|r")
+                    elseif entry.state == "pending" then
+                        goal.status:SetText("|cffffd100" .. L.Q_GOAL_PENDING .. "|r")
+                    else
+                        goal.status:SetText("")
+                    end
+                    local width = math.ceil(DungeonRouteWindow.getSafeStringWidth(goal.status, 48))
+                    local nameHeight = DungeonRouteWindow.resolveTextHeight(goal.name,
+                        "    " .. (translationHelper(entry.spot.name) or ""), LIST_CONTENT_W - math.max(54, width + 12))
+                    goal.giver:SetText("")
+                    goal:SetHeight(nameHeight + 6)
+                    coordY = coordY - nameHeight - 6
+                    goal:Show()
+                end
+            end
         end
     end
     for subIndex = entryKey + 1, #qrows do qrows[subIndex]:Hide() end
@@ -3805,6 +4159,14 @@ function ns.RefreshMap(mapOnly)
     if unitState.selected and not (d.steps and d.steps[unitState.selected]) then unitState.selected = nil end
     if unitState.cardTrash and not (d.trashGroups and d.trashGroups[unitState.cardTrash]) then unitState.cardTrash = nil end
     if unitState.selectedQuest and not DungeonRouteWindow.questById(d, unitState.selectedQuest) then unitState.selectedQuest = nil end
+    local questFocus = unitState.questFocus
+    if questFocus then
+        if questFocus.d ~= d or questFocus.id ~= unitState.selectedQuest then
+            unitState.questFocus = nil
+        elseif questFocus.follow and ns.db.listTab == "quest" then
+            DungeonRouteWindow.updateTrackedQuest(d, questFocus)
+        end
+    end
     local nextIndex = ns.ResolveNextIncompleteStep(d)
     local page = DungeonRouteWindow.resolveCurrentPage(d)
     local is3D = ns.Map3D and ns.Map3D.Active(d)
