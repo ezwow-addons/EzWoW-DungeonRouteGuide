@@ -107,6 +107,10 @@ local function seg(x0, y0, x1, y1, w, col, a)
     put(x0, y0, x1, y1, w, col[1], col[2], col[3], a, 2)
 end
 
+local function estimateLine(x0, y0, x1, y1, width, col, alpha, layer)
+    put(x0, y0, x1, y1, width, col[1], col[2], col[3], alpha, layer)
+end
+
 local function markButton(i)
     local b = markBtns[i]
     if b then return b end
@@ -256,6 +260,11 @@ function M.Draw()
     end
     local showPath = ns.db.showPath ~= false and W and W.pathCurrentTo
     if showPath then
+        local trail = W.routeEstimate and W.routeEstimate(d, v.route, nil, v)
+        if trail then
+            trail.x, trail.y = P(trail.x, trail.y, trail.z)
+            if trail.x < 0 or trail.x > w or trail.y < 0 or trail.y > h then trail = nil end
+        end
         local currentTo, picked, also = W.pathCurrentTo(d, v.route, lastNext, byId)
         local pieces = {}
         local previousTo, previousX, previousY
@@ -278,6 +287,7 @@ function M.Draw()
                 local a = done and 0.3 or (current and 0.95 or 0.6)
                 local width = current and 3.5 or 2
                 local style = { current = current, col = col, alpha = a, width = width }
+                if trail and trail.leg == leg then style.trail = trail end
                 -- spots are about 2 yd apart, 1-2 px on the whole-dungeon view: pieces that short snap to the pixel grid
                 -- and drop out, so the way looked cut into bits; points are joined until MIN_SEG_PX apart (as the 2D map)
                 local p = leg.p
@@ -331,7 +341,10 @@ function M.Draw()
         end
         W.drawSeparatedRoutes(pieces, function(p, x0, y0, x1, y1)
             local style = p.style
-            if not p.skipLanes then seg(x0, y0, x1, y1, style.width, style.col, style.alpha) end
+            if not p.skipLanes then
+                seg(x0, y0, x1, y1, style.width, style.col, style.alpha)
+                if style.trail and not p.fixed then W.collectEstimate(style.trail, x0, y0, x1, y1) end
+            end
             -- Keep offscreen pieces in the animation so panning does not restart the dot.
             local dx, dy = x1 - x0, y1 - y0
             local len = math.sqrt(dx * dx + dy * dy)
@@ -341,6 +354,7 @@ function M.Draw()
                 flowCol = style.col
             end
         end)
+        if trail then W.paintEstimate(trail, estimateLine) end
     end
     for n = nLines + 1, #lines do lines[n]:Hide() end
     pathFlow = flowCol and { segs = flowSegs, total = flowTotal,
@@ -371,7 +385,8 @@ function M.Draw()
             -- the boss's number like the 2D map and the list (1-4), nothing on the other marks (2026-11-29: showed the
             -- step's place in the whole list, 6 / 7 / 5)
             local bn = ns.ResolveBossEncounterOrderIndex and ns.ResolveBossEncounterOrderIndex(d, i)
-            b.num:SetText(bn and tostring(bn) or "")
+            local members = not done and ns.BossMembers(d, i)
+            b.num:SetText(members or (bn and tostring(bn)) or "")
             local quest = step.quest and not done and step.kind ~= "object" and step.kind ~= "task"
             b.quest:SetShown(quest and W and W.setMarkAtlas(b.quest, QUEST_ATLAS) and true or false)
             b.d, b.index = d, i

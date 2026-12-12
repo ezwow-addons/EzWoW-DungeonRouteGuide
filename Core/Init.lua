@@ -185,6 +185,7 @@ local function mergeDungeon(d, sd)
         d.steps[i] = s
     end
     d._npcStepIndex, d._nameStepIndex, d.flowGeo = nil, nil, nil
+    if ns.ApplyDungeonMemberRules then ns.ApplyDungeonMemberRules(d) end
     return true
 end
 
@@ -417,6 +418,7 @@ end
 
 -- The game is asked once per item every few seconds, not on every redraw of a long list.
 function ns.RequestItem(entityID)
+    if not entityID then return end
     local currentTime = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime)) or 0
     local last = ns.itemRequested[entityID]
     if last and currentTime - last < ITEM_RETRY and currentTime >= last then return end
@@ -452,7 +454,9 @@ function ns.ItemInfo(entityID)
         return seen[1], seen[2], seen[3], iconTex or seen[4]
     end
     if displayName then
-        ns.itemFallback[entityID] = nil
+        -- The stable display cache now owns the name. Drop the two pending timestamps.
+        ns.itemAsked[entityID], ns.itemRequested[entityID] = nil, nil
+        ns.itemMissing[entityID], ns.itemFallback[entityID] = nil, nil
     elseif ns.itemFallback[entityID] then
         local f = ns.GetLootFallback(entityID)     -- { ko, en, quality, icon }
         local loc = GetLocale and GetLocale()

@@ -37,7 +37,7 @@ local PinMixin, MapDataProvider = {}, {}
 EzWoWRouteGuideWorldPinMixin = PinMixin
 
 function WorldMapPinProvider.resolveDungeonEntrancePoint(d)
-    return (ns.db.entrances and ns.db.entrances[d.key]) or d.entrance
+    return ns.GetDungeonEntrances(d)
 end
 
 function WorldMapPinProvider.resolveMapInfo(id)
@@ -156,8 +156,9 @@ function PinMixin:OnAcquired(group)
     self:SetMouseClickEnabled(true)
     self:SetMouseMotionEnabled(true)
     self.entries = group.entries
+    self.entrances = group.entrances
     self.count:SetText(#self.entries > 1 and tostring(#self.entries) or "")
-    local nameText = translationHelper(self.entries[1].name)
+    local nameText = translationHelper(ns.EntranceName(self.entries[1], self.entrances and self.entrances[1]))
     local levels = self.entries[1].levels
     if #self.entries > 1 then
         nameText = L.WORLD_PIN_GROUP:format(nameText, #self.entries - 1)
@@ -247,15 +248,16 @@ function PinMixin:OnMouseEnter()
     -- get it once, under all their names (also when another dungeon is on the same mark)
     local rows = {}
     for i, d in ipairs(self.entries) do
-        local e = WorldMapPinProvider.resolveDungeonEntrancePoint(d)
+        local e = self.entrances and self.entrances[i] or WorldMapPinProvider.resolveDungeonEntrancePoint(d)
         local apiInfo = e and WorldMapPinProvider.resolveMapInfo(e.map)
         local place = e and ((apiInfo and ns.CoerceSafeString(apiInfo.name) or (e.zone and translationHelper(e.zone)) or "")
             .. ("  %.1f, %.1f"):format(e.x, e.y)) or nil
         local note = e and e.note and translationHelper(e.note) or nil
-        rows[i] = { d = d, place = place, note = note }
+        local name = d.alternateEntrance and ns.EntranceName(d, e) or d.name
+        rows[i] = { name = name, levels = d.levels, place = place, note = note }
     end
     for i, row in ipairs(rows) do
-        GameTooltip:AddLine(translationHelper(row.d.name) .. "  |cffffffff" .. (row.d.levels or "") .. "|r", 1, 0.82, 0, true)
+        GameTooltip:AddLine(translationHelper(row.name) .. "  |cffffffff" .. (row.levels or "") .. "|r", 1, 0.82, 0, true)
         local nextRow = rows[i + 1]
         if not nextRow or nextRow.place ~= row.place or nextRow.note ~= row.note then
             if row.place then GameTooltip:AddLine(row.place, 0.8, 0.8, 0.8, true) end
@@ -271,8 +273,8 @@ function PinMixin:OnMouseLeave()
 end
 
 -- Map waypoint on the entrance (only where the client allows one)
-function WorldMapPinProvider.setEntranceWaypoint(d)
-    local e = WorldMapPinProvider.resolveDungeonEntrancePoint(d)
+function WorldMapPinProvider.setEntranceWaypoint(d, entrance)
+    local e = entrance or WorldMapPinProvider.resolveDungeonEntrancePoint(d)
     local mapID, x, y = e and ns.CoerceSafeNumber(e.map), e and ns.CoerceSafeNumber(e.x), e and ns.CoerceSafeNumber(e.y)
     if not (mapID and x and y and C_Map and C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates) then return end
     if C_Map.CanSetUserWaypointOnMap and not ns.IsTruthySafeValue(ns.UnwrapSafeValue(C_Map.CanSetUserWaypointOnMap, mapID)) then return end
@@ -285,16 +287,16 @@ function WorldMapPinProvider.setEntranceWaypoint(d)
     -- hidden while this addon's own entrance arrow is up
     local arrow = _G.EzWoW_WaypointArrow
     if type(arrow) == "table" and type(arrow.SetLabel) == "function" then
-        pcall(arrow.SetLabel, translationHelper(d.name), "EzWoW - Dungeon Route Guide")
+        pcall(arrow.SetLabel, translationHelper(ns.EntranceName(d, e)), "EzWoW - Dungeon Route Guide")
     end
 end
 
 -- Click: that dungeon's route window. Shift+click: entrance arrow (+ map waypoint).
-function WorldMapPinProvider.activateDungeon(d, guide)
+function WorldMapPinProvider.activateDungeon(d, guide, entrance)
     if not d then return end
     if guide then
-        if ns.StartEntrance then ns.StartEntrance(d) end
-        WorldMapPinProvider.setEntranceWaypoint(d)
+        if ns.StartEntrance then ns.StartEntrance(d, entrance) end
+        WorldMapPinProvider.setEntranceWaypoint(d, entrance)
     elseif ns.ShowMap then
         local state = ns.state
         if type(state) == "table" then
@@ -311,16 +313,19 @@ function PinMixin:OnMouseClickAction(button)
     if not entries or #entries == 0 then return end
     local guide = IsShiftKeyDown and IsShiftKeyDown()
     if #entries == 1 or not (MenuUtil and MenuUtil.CreateContextMenu) then
-        WorldMapPinProvider.activateDungeon(entries[1], guide)
+        WorldMapPinProvider.activateDungeon(entries[1], guide, self.entrances and self.entrances[1])
         return
     end
     -- several dungeons share this pin: pick one
-    local list = {}
-    for index, d in ipairs(entries) do list[index] = d end
+    -- Keep both arrays from this refresh even if the pin is recycled while the menu is open.
+    local entrances = self.entrances
     MenuUtil.CreateContextMenu(self, function(_, rootDescription)
-        for _, d in ipairs(list) do
-            rootDescription:CreateButton(translationHelper(d.name) .. "  |cffffffff" .. (d.levels or "") .. "|r", function()
-                WorldMapPinProvider.activateDungeon(d, guide)
+        for i, d in ipairs(entries) do
+            local e = entrances and entrances[i]
+            local name = translationHelper(ns.EntranceName(d, e))
+            if d.alternateEntrance and e and e.zone then name = name .. " · " .. translationHelper(e.zone) end
+            rootDescription:CreateButton(name .. "  |cffffffff" .. (d.levels or "") .. "|r", function()
+                WorldMapPinProvider.activateDungeon(d, guide, e)
             end)
         end
         rootDescription:CreateDivider()
@@ -329,7 +334,7 @@ function PinMixin:OnMouseClickAction(button)
 end
 
 function PinMixin:OnReleased()
-    self.entries = nil
+    self.entries, self.entrances = nil, nil
     mapPinFront().Restore(self)
     if ns.IsTruthySafeValue(ns.UnwrapSafeValue(GameTooltip.IsOwned, GameTooltip, self)) then GameTooltip_Hide() end
     MapCanvasPinMixin.OnReleased(self)
@@ -366,18 +371,22 @@ function MapDataProvider:RefreshAllData()
     local boxWidth, headerBar = WorldMapPinProvider.canvasSize(map)
     if not boxWidth then return end
     local groups = {}
-    for _, d in ipairs(ns.Dungeons) do
-        local matches = not ns.WorldMapMatches or ns.WorldMapMatches(d)
-        local coordX, coordY
-        if matches then coordX, coordY = WorldMapPinProvider.isMapEligibleForPins(WorldMapPinProvider.resolveDungeonEntrancePoint(d), id) end
+    local function addEntrance(d, e)
+        local coordX, coordY = WorldMapPinProvider.isMapEligibleForPins(e, id)
         if coordX then
             local group
             for _, greenVal in ipairs(groups) do
                 if ((coordX - greenVal.x) * boxWidth)^2 + ((coordY - greenVal.y) * headerBar)^2 < 32^2 then group = greenVal; break end
             end
-            if not group then group = { x = coordX, y = coordY, entries = {} }; groups[#groups + 1] = group end
+            if not group then group = { x = coordX, y = coordY, entries = {}, entrances = {} }; groups[#groups + 1] = group end
             group.entries[#group.entries + 1] = d
+            group.entrances[#group.entries] = e
         end
+    end
+    for _, d in ipairs(ns.Dungeons) do
+        local first, other = WorldMapPinProvider.resolveDungeonEntrancePoint(d)
+        if first and (not ns.WorldMapMatches or ns.WorldMapMatches(d, first)) then addEntrance(d, first) end
+        if other and (not ns.WorldMapMatches or ns.WorldMapMatches(d, other)) then addEntrance(d, other) end
     end
     for _, group in ipairs(groups) do self.pins[#self.pins + 1] = acquirePin(map, TEMPLATE, group) end
     self:PlaceLabels()
@@ -407,7 +416,9 @@ function MapDataProvider:PlaceLabels()
     local GAP = 11
     for _, pinFrame in ipairs(self.pins or {}) do
         local tag = pinFrame.tag
-        if not ns.db.worldMapLabels then
+        -- Individual doors into different parts of the same raid need their destination on the pin.
+        local separateDoor = pinFrame.entries and #pinFrame.entries == 1 and pinFrame.entries[1].alternateEntrance
+        if not ns.db.worldMapLabels and not separateDoor then
             tag:Hide()
         else
             local coordX, coordY = pinFrame.normalizedX * boxWidth, pinFrame.normalizedY * headerBar

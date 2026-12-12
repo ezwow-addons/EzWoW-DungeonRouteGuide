@@ -63,11 +63,20 @@ function WorldMapDungeonSearch.resolveCursor(c)
     end
 end
 
-function ns.WorldMapMatches(d)
+function ns.WorldMapMatches(d, entrance)
     local query = ns.worldMapQuery or ""
     if query == "" then return true end
+    if d.raidSize then query = query:gsub("입구$", ""):gsub("entrance$", "") end
     local values = ns.AllLocalizedTexts(d.name)
     values[#values + 1], values[#values + 2] = d.key, d.slug
+    if d.raidSize then
+        for _, alias in ipairs(d.nameMatch or {}) do values[#values + 1] = alias end
+    end
+    if entrance and d.alternateEntrance then
+        for _, text in ipairs(ns.AllLocalizedTexts(ns.EntranceName(d, entrance))) do
+            values[#values + 1] = text
+        end
+    end
     for _, value in ipairs(values) do
         local extractSafeTooltipText = ns.Normalize(value)
         if extractSafeTooltipText and extractSafeTooltipText:find(query, 1, true) then return true end
@@ -75,9 +84,9 @@ function ns.WorldMapMatches(d)
     return false
 end
 
-function WorldMapDungeonSearch.launchDungeonOnWorldMap(d)
+function WorldMapDungeonSearch.launchDungeonOnWorldMap(d, entrance)
     if not d then return end
-    local recordEntry = (ns.db.entrances and ns.db.entrances[d.key]) or d.entrance
+    local recordEntry = entrance or ns.EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
     if not recordEntry then return end
     local entityID, x, y = ns.CoerceSafeNumber(recordEntry.map), ns.CoerceSafeNumber(recordEntry.x), ns.CoerceSafeNumber(recordEntry.y)
     if not entityID or entityID <= 0 or not x or not y or x < 0 or x > 100 or y < 0 or y > 100 then return end
@@ -96,10 +105,18 @@ end
 function WorldMapDungeonSearch.locateDungeon()
     local query = ns.worldMapQuery or ""
     if query == "" then return end
-    local first
+    local first, firstDoor
     for _, d in ipairs(ns.Dungeons) do
-        if ns.WorldMapMatches(d) then
-            first = first or d
+        local primary, other = ns.GetDungeonEntrances(d)
+        local matches = ns.WorldMapMatches(d, primary)
+        local matchesOther = other and ns.WorldMapMatches(d, other)
+        if matches or matchesOther then
+            if not first then
+                first = d
+                -- A dungeon-wide query uses the player's zone. A door name selects only that door.
+                if matches and not matchesOther then firstDoor = primary
+                elseif not matches then firstDoor = other end
+            end
             local values = ns.AllLocalizedTexts(d.name)
             values[#values + 1], values[#values + 2] = d.key, d.slug
             for _, value in ipairs(values) do
@@ -107,12 +124,12 @@ function WorldMapDungeonSearch.locateDungeon()
             end
         end
     end
-    return first
+    return first, firstDoor
 end
 
 function WorldMapDungeonSearch.launchSearchRegion()
-    local d = WorldMapDungeonSearch.locateDungeon()
-    if d then WorldMapDungeonSearch.launchDungeonOnWorldMap(d) end
+    local d, door = WorldMapDungeonSearch.locateDungeon()
+    if d then WorldMapDungeonSearch.launchDungeonOnWorldMap(d, door) end
 end
 
 function WorldMapDungeonSearch.createActionButton(parent, extractSafeTooltipText, width, action)
@@ -127,6 +144,7 @@ function WorldMapDungeonSearch.createActionButton(parent, extractSafeTooltipText
         })
         buttonWidget:SetBackdropColor(0.071, 0.094, 0.122, 0.96)
         buttonWidget:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+        if ns.Skin then ns.Skin.Button(buttonWidget) end
     end
     local labelRegion = buttonWidget:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     labelRegion:SetPoint("CENTER")
@@ -173,10 +191,16 @@ function ns.RefreshWorldMapControls()
         if c.clear then c.clear:SetShown(priorityQueue ~= "") end
     end
 
-    local matches = {}
+    local matches, entrances = {}, {}
     for _, d in ipairs(ns.Dungeons) do
-        if ns.WorldMapMatches(d) then
+        local first, other = ns.GetDungeonEntrances(d)
+        if ns.WorldMapMatches(d, first) then
             matches[#matches + 1] = d
+            entrances[#matches] = first
+        end
+        if other and ns.WorldMapMatches(d, other) then
+            matches[#matches + 1] = d
+            entrances[#matches] = other
         end
     end
     c.matches = matches
@@ -190,11 +214,13 @@ function ns.RefreshWorldMapControls()
         local d = matches[c.scrollOffset + index]
         if d then
             rowEntry.dungeon = d
-            rowEntry.name:SetText(translationHelper(d.name))
+            rowEntry.entrance = entrances[c.scrollOffset + index]
+            local name = translationHelper(ns.EntranceName(d, rowEntry.entrance))
+            rowEntry.name:SetText(name)
             rowEntry.lvl:SetText(d.levels or "")
             rowEntry:Show()
         else
-            rowEntry.dungeon = nil
+            rowEntry.dungeon, rowEntry.entrance = nil, nil
             rowEntry:Hide()
         end
     end
@@ -328,6 +354,7 @@ function ns.CreateWorldMapControls()
     c.panel:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1})
     c.panel:SetBackdropColor(0.071, 0.094, 0.122, 0.96)
     c.panel:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+    if ns.Skin then ns.Skin.Window(c.panel) end
 
     local headerBg = c.panel:CreateTexture(nil, "BACKGROUND")
     headerBg:SetPoint("TOPLEFT", 1, -1)
@@ -340,6 +367,7 @@ function ns.CreateWorldMapControls()
     headerLine:SetPoint("TOPRIGHT", headerBg, "BOTTOMRIGHT", 0, 0)
     headerLine:SetHeight(1)
     headerLine:SetColorTexture(0.918, 0.514, 0.494, 1.00)
+    if ns.Skin then ns.Skin.Header(c.panel, headerLine, headerBg) end
 
     c.closeBtn = WorldMapDungeonSearch.createActionButton(c.panel, "X", 20, function() c.panel:Hide() end)
     c.closeBtn:SetPoint("TOPRIGHT", -5, -5)
@@ -377,6 +405,7 @@ function ns.CreateWorldMapControls()
         })
         c.search:SetBackdropColor(0.047, 0.067, 0.086, 0.96)
         c.search:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+        if ns.Skin then ns.Skin.Input(c.search) end
     end
     c.searchHint = c.search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     c.searchHint:SetPoint("LEFT", c.search, "LEFT", 6, 0)
@@ -437,14 +466,15 @@ function ns.CreateWorldMapControls()
         rowEntry:SetScript("OnEnter", function(self)
             if not self.dungeon then return end
             local d = self.dungeon
-            local recordEntry = (ns.db.entrances and ns.db.entrances[d.key]) or d.entrance
+            local recordEntry = self.entrance
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(translationHelper(d.name), 0.918, 0.514, 0.494)
+            GameTooltip:SetText(translationHelper(ns.EntranceName(d, recordEntry)), 0.918, 0.514, 0.494)
             if d.levels then
                 GameTooltip:AddLine("Lv " .. d.levels, 0.929, 0.957, 0.969)
             end
             if recordEntry and recordEntry.zone then
                 GameTooltip:AddLine(translationHelper(recordEntry.zone) .. (" (%.1f, %.1f)"):format(recordEntry.x or 0, recordEntry.y or 0), 0.655, 0.725, 0.773)
+                if recordEntry.note then GameTooltip:AddLine(translationHelper(recordEntry.note), 0.8, 0.8, 0.8, true) end
             end
             local qTotal, qActive, qDone = 0, 0, 0
             for _, priorityQueue in ipairs(d.quests or {}) do
@@ -470,7 +500,7 @@ function ns.CreateWorldMapControls()
             if btn == "RightButton" then
                 if ns.ShowMap then ns.ShowMap(self.dungeon) end
             else
-                WorldMapDungeonSearch.launchDungeonOnWorldMap(self.dungeon)
+                WorldMapDungeonSearch.launchDungeonOnWorldMap(self.dungeon, self.entrance)
             end
         end)
         c.rows[index] = rowEntry

@@ -30,6 +30,7 @@ local DEFAULTS = {
     worldMapPins = true,
     worldMapLabels = false, worldMapLevels = true, worldMapAutoAlign = true, mapKeyInDungeon = true,
     mapStyle = "blizzard",
+    dungeonSettlement = true, settlementAuction = false,
     routes = {}, entrances = {}, frames = {}, names = {}, floorAreas = {},
 }
 
@@ -77,7 +78,7 @@ end
 function DungeonProgressTracker.commitName(npc, lang, name)
     for _, dataEntry in ipairs(ns.Dungeons) do
         for _, stateFlag in ipairs(dataEntry.steps) do
-            if stateFlag.npc and stateFlag.npc[1] == npc and not stateFlag.group and stateFlag.name[lang] ~= name then
+            if stateFlag.npc and stateFlag.npc[1] == npc and not stateFlag.group and not stateFlag.requireAll and stateFlag.name[lang] ~= name then
                 if ns.OwnStepName then ns.OwnStepName(stateFlag) end   -- shared name tables (EzWoW-Data) are copied first
                 stateFlag.name[lang] = name
             end
@@ -94,7 +95,7 @@ function ns.LearnName(unit)
     if ns.db.names[lookupKey] == name then return end
     local known = false
     for _, dataEntry in ipairs(ns.Dungeons) do
-        for _, stateFlag in ipairs(dataEntry.steps) do if stateFlag.npc and stateFlag.npc[1] == npc and not stateFlag.group then known = true end end
+        for _, stateFlag in ipairs(dataEntry.steps) do if stateFlag.npc and stateFlag.npc[1] == npc and not stateFlag.group and not stateFlag.requireAll then known = true end end
     end
     if not known then return end
     ns.db.names[lookupKey] = name
@@ -136,6 +137,7 @@ function ns.InitDB()
     EzWoW_DungeonRouteGuideCharDB = EzWoW_DungeonRouteGuideCharDB
     EzWoW_DungeonRouteGuideCharDB.progress = EzWoW_DungeonRouteGuideCharDB.progress or { done = {}, lastSeen = 0 }
     ns.db = EzWoW_DungeonRouteGuideDB
+    ns.db.playerEstimate = nil  -- retired separate toggle, now part of the route line
     ns.db.worldMapHidden = nil 
     ns.db.mapStyle = "blizzard" 
     ns.char = EzWoW_DungeonRouteGuideCharDB
@@ -214,7 +216,7 @@ end
 function DungeonProgressTracker.resolveProgress(dataEntry)
     local anchorTarget = ns.char.progress
     if anchorTarget.key ~= dataEntry.key then
-        anchorTarget.key = dataEntry.key; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.lastSeen = time()
+        anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.lastSeen = time()
     end
     return anchorTarget
 end
@@ -271,10 +273,26 @@ function ns.FormatRouteStepBadgeTag(dataEntry, i, size)
     return icVal and ("|T" .. icVal .. ":" .. size .. ":" .. size .. "|t") or "-"
 end
 
+function ns.BossMembers(d, i)
+    local step = d.steps[i]
+    if not step.requireAll then return end
+    local p = ns.char.progress
+    local complete = ns.IsRouteStepCompleted(d, i)
+    local seen = p.key == d.key and p.members and p.members[step.id]
+    local count, remaining = 0, {}
+    for _, id in ipairs(step.npc) do
+        if complete or (seen and seen[id]) then count = count + 1
+        else remaining[#remaining + 1] = ns.GetLocalizedText(ns.DungeonMemberNames[id]) or tostring(id) end
+    end
+    return count .. "/" .. #step.npc, remaining
+end
+
 function ns.ResolveRouteStepDisplayTitle(dataEntry, i)
     local buttonWidget = ns.ResolveBossEncounterOrderIndex(dataEntry, i)
     local name = ns.GetLocalizedText(dataEntry.steps[i].name)
     if not name or name == "" then name = UNKNOWN or "?" end
+    local progress = ns.BossMembers(dataEntry, i)
+    if progress then name = name .. "  " .. progress end
     if buttonWidget then return buttonWidget .. ". " .. name end
     return ns.FormatRouteStepBadgeTag(dataEntry, i) .. " " .. name
 end
@@ -355,7 +373,7 @@ function DungeonProgressTracker.isRunHeldByOther(dataEntry)
     local p = ns.char.progress
     if p.key == nil or p.key == dataEntry.key then return false end
     if unitState.current then return unitState.current ~= dataEntry end
-    if not p.done or next(p.done) == nil then return false end
+    if not next(p.done or {}) and not next(p.members or {}) then return false end
     -- A finished run is dropped by enterDungeon anyway, so nothing to protect.
     local held = ns.DungeonByKey and ns.DungeonByKey[p.key]
     if not held then return false end
@@ -369,6 +387,7 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
     local anchorTarget = DungeonProgressTracker.resolveProgress(dataEntry)
     local step = dataEntry.steps[i]
     if (anchorTarget.done[step.id] == true) == (value and true or false) then return end
+    if anchorTarget.members then anchorTarget.members[step.id] = nil end
     anchorTarget.done[step.id] = value and true or nil
     anchorTarget.lastSeen = time()
     if value then
@@ -405,7 +424,7 @@ function ns.ResetProgress(dataEntry)
     local anchorTarget = ns.char.progress
     -- Only clear a matching slot; never take over another dungeon's run.
     if anchorTarget.key == dataEntry.key then
-        anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastSeen = time()
+        anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastSeen = time()
         unitState.rareSeen = {}   -- rareSeen belongs to the run in this slot
         ns.Print(L.RESET_DONE)
     end
@@ -543,6 +562,113 @@ function ns.SelectDungeon(dataEntry)
     end
 end
 
+-- Temporary evidence from this player only. Never infer a position from a
+-- party kill, route progress, a selected step, or a distant target.
+local Location = {}
+ns.PlayerLocation = Location
+do
+    local plates = {}
+    local target, loot, expires, queued, watching
+    local function alive()
+        return not ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitIsDeadOrGhost, "player"))
+    end
+    function Location.enabled(d)
+        return d and d == unitState.current and not unitState.detectionPending
+            and ns.db and alive()
+    end
+    function Location.reset()
+        for token in pairs(plates) do plates[token] = nil end
+        target, loot, expires, Location.near, Location.plate = nil, nil, nil, nil, nil
+    end
+    local function redraw()
+        queued = nil
+        if ns.db and ns.db.showPath ~= false and ns.RefreshMap then ns.RefreshMap(true) end
+    end
+    local function changed()
+        if queued or ns.db.showPath == false then return end
+        queued = true
+        if C_Timer and C_Timer.After then C_Timer.After(0.08, redraw) else redraw() end
+    end
+    function Location.boss(npc)
+        local d = unitState.current
+        if not (d and npc and ns.db) then return end
+        local i, step = ns.StepByNpc(d, npc)
+        if not step or step.kind ~= "boss" then return end
+        local point = d.bliz and d.bliz.steps and d.bliz.steps[step.id]
+        if point and point.pos and not point.alt then return i end
+    end
+    local update
+    local function recheck()
+        watching = nil
+        update()
+    end
+    update = function()
+        local d = unitState.current
+        if not (d and ns.db) then return end
+        local plate, conflict
+        for token, i in pairs(plates) do
+            if Location.boss(ns.UnitNpcID(token)) ~= i then
+                plates[token] = nil
+            elseif plate and plate ~= i then
+                conflict = true
+            else
+                plate = i
+            end
+        end
+        if conflict then plate = nil end
+        if loot and GetTime() >= expires then loot, expires = nil, nil end
+        local near = loot
+        if target and not unitState.inCombat and target == Location.boss(ns.UnitNpcID("target"))
+            and ns.IsTruthySafeValue(ns.UnwrapSafeValue(CheckInteractDistance, "target", 3)) then
+            near = target
+        end
+        if near ~= Location.near or plate ~= Location.plate then
+            Location.near, Location.plate = near, plate
+            changed()
+        end
+        -- No permanent ticker. Stop as soon as the local evidence disappears.
+        if not watching and (near or next(plates)) and C_Timer and C_Timer.After then
+            watching = true
+            C_Timer.After(0.75, recheck)
+        end
+    end
+    function Location.nameplate(unit, removed)
+        if not unitState.current or type(unit) ~= "string" then return end
+        local i
+        if not removed then i = Location.boss(ns.UnitNpcID(unit)) end
+        if plates[unit] ~= i then
+            plates[unit] = i
+            update()
+        end
+    end
+    function Location.targetChanged()
+        if not unitState.current then return end
+        local old = target
+        target = Location.boss(ns.UnitNpcID("target"))
+        if target or old then update() end
+    end
+    function Location.looted(i)
+        if not i or not Location.enabled(unitState.current) or not (C_Timer and C_Timer.After) then return end
+        if (ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetUnitSpeed, "player")) or 0) > 0 then return end
+        loot, expires = i, GetTime() + 8
+        update()
+    end
+    function Location.moving()
+        if loot then
+            loot, expires = nil, nil
+            update()
+        end
+    end
+    function Location.stopped()
+        if target then update() end
+    end
+    function Location.lifeChanged()
+        if not unitState.current then return end
+        Location.reset()
+        changed()
+    end
+end
+
 function DungeonProgressTracker.enterDungeon(dataEntry)
     local anchorTarget = ns.char.progress
     local stale = (time() - (anchorTarget.lastSeen or 0)) > 30 * 60
@@ -552,11 +678,12 @@ function DungeonProgressTracker.enterDungeon(dataEntry)
         finished = grandTotal > 0 and done >= grandTotal
     end
     if anchorTarget.key ~= dataEntry.key or stale or finished then
-        anchorTarget.key = dataEntry.key; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil
+        anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil
         unitState.rareSeen = {}
         ns.Print(L.NEW_RUN:format(translationHelper(dataEntry.name)))
     end
     anchorTarget.lastSeen = time()
+    Location.reset()
     unitState.current = dataEntry
     unitState.viewed = dataEntry
     unitState.selected = nil
@@ -570,6 +697,7 @@ end
 
 function DungeonProgressTracker.leaveDungeon()
     ns.char.progress.lastSeen = time()
+    Location.reset()
     unitState.current = nil
     unitState.targetStep = nil
     if ns.HideMapIfAuto then ns.HideMapIfAuto() end
@@ -598,6 +726,7 @@ function DungeonProgressTracker.refreshArea()
     if not z or z == "" then z = ns.Normalize(ns.CoerceSafeString(ns.UnwrapSafeValue(GetMinimapZoneText))) end
     if DungeonProgressTracker.hasMainDungeonZone(unitState.current, z) then z = nil end
     if z ~= unitState.area then
+        Location.reset()
         unitState.area = z
         if z then unitState.areaChanged = true end   
     end
@@ -674,7 +803,7 @@ function DungeonProgressTracker.onSystemMessage(msg)
     if not list or #list == 0 then return end
     local anchorTarget = ns.char.progress
     for _, dataEntry in ipairs(list) do
-        if anchorTarget.key == dataEntry.key then anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastSeen = 0 end
+        if anchorTarget.key == dataEntry.key then anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastSeen = 0 end
     end
     ns.Print(L.RESET_SEEN:format(translationHelper(list[1].name)))
     ns.RefreshAll()
@@ -728,7 +857,20 @@ function DungeonProgressTracker.recordBossKillStep(npc, name)
     local dataEntry = unitState.current
     local i, step = DungeonProgressTracker.stepByNpc(dataEntry, npc)
     if not i and name then i, step = DungeonProgressTracker.stepByName(dataEntry, name) end
-    if i and (step.kind == "boss" or step.kind == "rare") and not ns.IsRouteStepCompleted(dataEntry, i) then ns.SetRouteStepCompleted(dataEntry, i, true, true) end
+    if not i or (step.kind ~= "boss" and step.kind ~= "rare") or ns.IsRouteStepCompleted(dataEntry, i) then return end
+    if not ns.IsFinishingActor(step, npc, name) then return end
+    if step.requireAll then
+        if not DungeonProgressTracker.listHas(step.npc, npc) then return end
+        local p = DungeonProgressTracker.resolveProgress(dataEntry)
+        p.members = p.members or {}
+        local seen = p.members[step.id] or {}
+        if seen[npc] then return end
+        p.members[step.id], seen[npc] = seen, true
+        for _, id in ipairs(step.npc) do
+            if not seen[id] then ns.RefreshAll(); return end
+        end
+    end
+    ns.SetRouteStepCompleted(dataEntry, i, true, true)
 end
 
 function DungeonProgressTracker.verifyUnitDeath(unit)
@@ -753,6 +895,7 @@ function DungeonProgressTracker.noteInstance(unit)
     if anchorTarget.zone and anchorTarget.zone ~= zone then
         local any = false
         for _ in pairs(anchorTarget.done) do any = true; break end
+        anchorTarget.members = nil
         anchorTarget.done = {}
         anchorTarget.history = {}
         unitState.rareSeen = {}
@@ -785,26 +928,51 @@ function DungeonProgressTracker.verifyLoot()
     if not unitState.current then return end
     local nodeEntry = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetNumLootItems))
     if not nodeEntry or nodeEntry < 1 or nodeEntry > 100 then return end
+    local nearby, conflict
     for slot = 1, nodeEntry do
         local sources = { ns.UnwrapSafeValue(GetLootSourceInfo, slot) }
-        for entryKey = 1, #sources, 2 do DungeonProgressTracker.recordBossKillStep(ns.NpcIDFromGUID(sources[entryKey])) end
+        for entryKey = 1, #sources, 2 do
+            local npc = ns.NpcIDFromGUID(sources[entryKey])
+            DungeonProgressTracker.recordBossKillStep(npc)
+            local i = Location.boss(npc)
+            if i and nearby and i ~= nearby then conflict = true end
+            nearby = i or nearby
+        end
     end
+    if nearby and not conflict then Location.looted(nearby) end
 end
 
 function DungeonProgressTracker.onEncounter(name, success, encounterID)
     local dungeon = unitState.current
-    if not dungeon or (success ~= nil and ns.CoerceSafeNumber(success) ~= 1) then return end
+    local confirmed = ns.CoerceSafeNumber(success) == 1
+    if not dungeon or (success ~= nil and not confirmed) then return end
     encounterID = ns.CoerceSafeNumber(encounterID)
     if encounterID then
         for index, step in ipairs(dungeon.steps) do
-            if step.encounterID == encounterID then
+            if step.encounterID == encounterID and (confirmed or (not step.requireAll and ns.IsFinishingActor(step, nil, name))) then
                 if not ns.IsRouteStepCompleted(dungeon, index) then ns.SetRouteStepCompleted(dungeon, index, true, true) end
                 return
             end
         end
     end
+    -- Some kills are reported by localized name before a corpse can be targeted.
+    local reported = ns.Normalize(name)
+    if reported and reported ~= "" then
+        for _, group in ipairs(dungeon.steps) do
+            if group.requireAll then
+                for _, npc in ipairs(group.npc) do
+                    for _, member in pairs(ns.DungeonMemberNames[npc] or {}) do
+                        if ns.Normalize(member) == reported then
+                            DungeonProgressTracker.recordBossKillStep(npc)
+                            return
+                        end
+                    end
+                end
+            end
+        end
+    end
     local index, step = DungeonProgressTracker.stepByName(dungeon, name)
-    if index and (step.kind == "boss" or step.kind == "rare") and not ns.IsRouteStepCompleted(dungeon, index) then
+    if index and not step.requireAll and ns.IsFinishingActor(step, nil, name) and (step.kind == "boss" or step.kind == "rare") and not ns.IsRouteStepCompleted(dungeon, index) then
         ns.SetRouteStepCompleted(dungeon, index, true, true)
     end
 end
@@ -914,6 +1082,7 @@ end
 function ns.RefreshAll()
     if ns.RefreshMap then ns.RefreshMap() end
     if ns.RefreshHUD then ns.RefreshHUD() end
+    if ns.RefreshFieldMap then ns.RefreshFieldMap() end
     if ns.RefreshWorldMap then ns.RefreshWorldMap() end
 end
 
@@ -921,6 +1090,8 @@ local eventFrame = CreateFrame("Frame")
 local EVENTS = {
     "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD",
     "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS",
+    "NAME_PLATE_UNIT_REMOVED", "PLAYER_STARTED_MOVING", "PLAYER_STOPPED_MOVING",
+    "PLAYER_LEAVING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
     "PLAYER_TARGET_CHANGED", "UNIT_HEALTH", "NAME_PLATE_UNIT_ADDED",
     "LOOT_OPENED", "ENCOUNTER_END", "BOSS_KILL", "UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "CHAT_MSG_SYSTEM", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
@@ -953,6 +1124,7 @@ EVENT_DISPATCH_TABLE.PLAYER_LOGOUT = function()
     if unitState.current and ns.char then ns.char.progress.lastSeen = time() end
 end
 EVENT_DISPATCH_TABLE.PLAYER_ENTERING_WORLD = function()
+    Location.reset()
     unitState.detectedWing, unitState.wingOverride, unitState.detectInstanceScope = nil, nil, nil
     ns.UpdateLocation()
 
@@ -963,16 +1135,38 @@ end
 EVENT_DISPATCH_TABLE.ZONE_CHANGED_NEW_AREA = function() ns.UpdateLocation() end
 EVENT_DISPATCH_TABLE.ZONE_CHANGED = function() ns.UpdateLocation() end
 EVENT_DISPATCH_TABLE.ZONE_CHANGED_INDOORS = EVENT_DISPATCH_TABLE.ZONE_CHANGED
-EVENT_DISPATCH_TABLE.PLAYER_TARGET_CHANGED = DungeonProgressTracker.refreshTarget
+EVENT_DISPATCH_TABLE.PLAYER_TARGET_CHANGED = function()
+    DungeonProgressTracker.refreshTarget()
+    Location.targetChanged()
+end
+EVENT_DISPATCH_TABLE.PLAYER_STARTED_MOVING = Location.moving
+EVENT_DISPATCH_TABLE.PLAYER_STOPPED_MOVING = Location.stopped
+EVENT_DISPATCH_TABLE.PLAYER_DEAD = Location.lifeChanged
+EVENT_DISPATCH_TABLE.PLAYER_ALIVE = Location.lifeChanged
+EVENT_DISPATCH_TABLE.PLAYER_UNGHOST = Location.lifeChanged
+EVENT_DISPATCH_TABLE.PLAYER_LEAVING_WORLD = Location.reset
+EVENT_DISPATCH_TABLE.NAME_PLATE_UNIT_REMOVED = function(unit) Location.nameplate(unit, true) end
 EVENT_DISPATCH_TABLE.UNIT_HEALTH = function(unit) if unitState.current and DungeonProgressTracker.isNpcTrackedInDungeon(unit) then DungeonProgressTracker.verifyUnitDeath(unit) end end
-EVENT_DISPATCH_TABLE.NAME_PLATE_UNIT_ADDED = function(unit) DungeonProgressTracker.noteInstance(unit); DungeonProgressTracker.resolveRareAlert(unit); DungeonProgressTracker.verifyUnitDeath(unit) end
+EVENT_DISPATCH_TABLE.NAME_PLATE_UNIT_ADDED = function(unit)
+    DungeonProgressTracker.noteInstance(unit)
+    DungeonProgressTracker.resolveRareAlert(unit)
+    DungeonProgressTracker.verifyUnitDeath(unit)
+    Location.nameplate(unit)
+end
 EVENT_DISPATCH_TABLE.LOOT_OPENED = DungeonProgressTracker.verifyLoot
 -- (C_Item.RequestLoadItemDataByID answers only with ITEM_DATA_LOAD_RESULT on this client, 2026-11-22)
 EVENT_DISPATCH_TABLE.ITEM_DATA_LOAD_RESULT = function(...) return EVENT_DISPATCH_TABLE.GET_ITEM_INFO_RECEIVED(...) end
 local itemRefreshQueued = false
 EVENT_DISPATCH_TABLE.GET_ITEM_INFO_RECEIVED = function(itemID, success)
     local entityID = ns.CoerceSafeNumber(itemID)
-    if entityID and success == false then ns.itemMissing[entityID] = true end
+    -- Both events are global. Only our outstanding lookups or displayed items can change this UI.
+    if not entityID or not (ns.itemRequested[entityID] or ns.itemAsked[entityID]
+        or ns.itemMissing[entityID] or ns.itemSeen[entityID]) then return end
+    if success == true then
+        ns.itemMissing[entityID] = nil
+    elseif success == false and not ns.itemSeen[entityID] then
+        ns.itemMissing[entityID] = true
+    end
     if itemRefreshQueued or not (C_Timer and C_Timer.After) then return end
     itemRefreshQueued = true
     C_Timer.After(0.3, function()
@@ -1020,6 +1214,7 @@ EVENT_DISPATCH_TABLE.PLAYER_REGEN_DISABLED = function()
 end
 EVENT_DISPATCH_TABLE.PLAYER_REGEN_ENABLED = function()
     unitState.inCombat = false
+    Location.stopped()
     if ns.ApplyAlpha then ns.ApplyAlpha() end
     DungeonProgressTracker.sweepDeaths()
     if C_Timer and C_Timer.After then C_Timer.After(1.5, DungeonProgressTracker.sweepDeaths) end
@@ -1121,6 +1316,7 @@ SlashCmdList.EZWOWDUNGEONROUTEGUIDE = function(msg)
     if cmd == "" then ns.ToggleMap()
     elseif cmd == "config" or cmd == "opt" or cmd == "options" or cmd == "settings" or cmd == "설정" then
         if ns.ToggleConfig then ns.ToggleConfig() end
+    elseif cmd == "history" or cmd == "결산" then ns.ShowEarningsHistory()
     elseif cmd == "hud" then ns.db.hud = not ns.db.hud; ns.RefreshHUD(); ns.Print(L.OPT_HUD:format(ns.FormatEnabledStateLabel(ns.db.hud)))
     elseif cmd == "next" or cmd == "skip" then ns.CompleteNextRouteStep()
     elseif cmd == "undo" then ns.UndoLastCompletedStep()

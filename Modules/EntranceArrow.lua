@@ -11,10 +11,32 @@ local L, translationHelper = ns.L, ns.GetLocalizedText
 local unitState = ns.state
 
 local ARROW = "Interface\\Minimap\\MinimapArrow"
-local windowFrame, targetKey, elapsedAcc = nil, nil, 0
+local windowFrame, targetKey, targetEntrance, elapsedAcc = nil, nil, nil, 0
+
+-- Keep the saved location first and retain the other outdoor entrance.
+function ns.GetDungeonEntrances(d)
+    local saved = ns.db and ns.db.entrances and ns.db.entrances[d.key]
+    local other = d.alternateEntrance
+    if saved and other and saved.map == other.map then other = d.entrance end
+    return saved or d.entrance, other
+end
+
+-- A saved waypoint may override the coordinates of a named door in the same zone.
+function ns.EntranceName(d, e)
+    if e and not e.label and d.alternateEntrance then
+        if e.map == d.alternateEntrance.map then e = d.alternateEntrance
+        elseif e.map == d.entrance.map then e = d.entrance end
+    end
+    return e and e.label or d.name
+end
 
 function EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
-    return (ns.db.entrances and ns.db.entrances[d.key]) or d.entrance
+    local first, other = ns.GetDungeonEntrances(d)
+    if other and first == d.entrance and C_Map then
+        local map = ns.CoerceSafeNumber(ns.UnwrapSafeValue(C_Map.GetBestMapForUnit, "player"))
+        if map == other.map then return other end
+    end
+    return first
 end
 
 function EntranceArrowNavigator.resolvePlayerMapPos()
@@ -59,7 +81,7 @@ function EntranceArrowNavigator.updateFrameOnTick()
         windowFrame.text:SetText(L.ENTRANCE_INSIDE)
         return
     end
-    local e = EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
+    local e = targetEntrance or EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
     local map, pxVal, pyVal = EntranceArrowNavigator.resolvePlayerMapPos()
     if not map then
         windowFrame.arrow:Hide()
@@ -171,24 +193,27 @@ function EntranceArrowNavigator.createPrimaryWidget()
     end)
 end
 
-function ns.StartEntrance(d)
+function ns.StartEntrance(d, entrance)
     d = d or unitState.viewed or unitState.current or ns.Dungeons[1]
     if not d then return end
-    local e = EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
+    local e = entrance or EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
     if not e then
         ns.Print(L.ENTRANCE_UNKNOWN)
         return
     end
     if not windowFrame then EntranceArrowNavigator.createPrimaryWidget() end
+    -- A pin on another map must stay selected across zone changes.
     targetKey = d
-    windowFrame.title:SetText(translationHelper(d.name))
+    targetEntrance = d.alternateEntrance and (e == d.entrance or e == d.alternateEntrance) and e or nil
+    local name = translationHelper(ns.EntranceName(d, e))
+    windowFrame.title:SetText(name)
     windowFrame:Show()
-    ns.Print(L.ENTRANCE_START:format(translationHelper(d.name)) .. " " .. translationHelper(e.zone) .. (" %.1f, %.1f"):format(e.x, e.y))
+    ns.Print(L.ENTRANCE_START:format(name) .. " " .. translationHelper(e.zone) .. (" %.1f, %.1f"):format(e.x, e.y))
     if e.note then ns.Print(translationHelper(e.note)) end
 end
 
 function ns.StopEntrance(quiet)
-    targetKey = nil
+    targetKey, targetEntrance = nil, nil
     if windowFrame then windowFrame:Hide() end
     if not quiet then ns.Print(L.ENTRANCE_STOP) end
 end
@@ -208,6 +233,7 @@ function ns.SaveEntranceHere(d)
     local map, coordX, coordY = EntranceArrowNavigator.resolvePlayerMapPos()
     if (itype and itype ~= "none") or not map then ns.Print(L.ENTRANCE_NOPOS); return end
     ns.db.entrances[d.key] = { map = map, x = coordX * 100, y = coordY * 100, zone = { ko = EntranceArrowNavigator.resolveZoneName(map), en = EntranceArrowNavigator.resolveZoneName(map) } }
+    if targetKey == d then targetEntrance = nil end
     if ns.RefreshWorldMap then ns.RefreshWorldMap() end
     ns.Print(L.ENTRANCE_SET:format(translationHelper(d.name), coordX * 100, coordY * 100))
 end

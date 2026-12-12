@@ -121,6 +121,7 @@ function ns.ShowDonate()
             })
             editBox:SetBackdropColor(0.047, 0.067, 0.086, 0.96)
             editBox:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+            if ns.Skin then ns.Skin.Input(editBox) end
         end
         
         editBox:SetScript("OnTextChanged", function(self, user) if user then self:SetText(ns.DONATE_URL); self:HighlightText() end end)
@@ -168,7 +169,7 @@ function SettingsDialog.buildConfigWindow()
     local windowFrame = CreateFrame("Frame", "EzWoW_DungeonRouteGuideConfig", UIParent, "BackdropTemplate")
     -- (taller than the screen: shrunk to fit, Libs/EzWoWGamePad)
     if ns.GamePad and ns.GamePad.KeepOnScreen then ns.GamePad.KeepOnScreen(windowFrame) end
-    windowFrame:SetSize(460, 496)
+    windowFrame:SetSize(460, 548)
     windowFrame:SetPoint("CENTER")
     windowFrame:SetFrameStrata("FULLSCREEN_DIALOG")
     windowFrame:SetToplevel(true)
@@ -183,6 +184,7 @@ function SettingsDialog.buildConfigWindow()
     })
     windowFrame:SetBackdropColor(unpack(ROUTE_THEME.bg))
     windowFrame:SetBackdropBorderColor(unpack(ROUTE_THEME.border))
+    if ns.Skin then ns.Skin.Window(windowFrame) end
     if UISpecialFrames then tinsert(UISpecialFrames, "EzWoW_DungeonRouteGuideConfig") end
 
     local top = CreateFrame("Frame", nil, windowFrame, "BackdropTemplate")
@@ -201,6 +203,7 @@ function SettingsDialog.buildConfigWindow()
     accentLine:SetPoint("BOTTOMLEFT", top, "BOTTOMLEFT", 0, 0)
     accentLine:SetPoint("BOTTOMRIGHT", top, "BOTTOMRIGHT", 0, 0)
     accentLine:SetHeight(2)
+    if ns.Skin then ns.Skin.Header(top, accentLine) end
 
     local titleIcon = top:CreateTexture(nil, "ARTWORK")
     titleIcon:SetSize(28, 28)
@@ -229,6 +232,7 @@ function SettingsDialog.buildConfigWindow()
         line:SetPoint("TOPLEFT", windowFrame, "TOPLEFT", 20, y - 18)
         line:SetPoint("TOPRIGHT", windowFrame, "TOPRIGHT", -20, y - 18)
         line:SetHeight(1)
+        if ns.Skin then ns.Skin.Section(resolvedValue) end
         return resolvedValue
     end
 
@@ -252,6 +256,7 @@ function SettingsDialog.buildConfigWindow()
             end
         end
         applyNormalButtonLook()
+        if ns.Skin then ns.Skin.Button(buttonWidget, isAccent and "red") end
         local formatLocalizedLabel = buttonWidget:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         formatLocalizedLabel:SetPoint("CENTER")
         formatLocalizedLabel:SetTextColor(unpack(isAccent and ROUTE_THEME.accent or ROUTE_THEME.text))
@@ -275,6 +280,7 @@ function SettingsDialog.buildConfigWindow()
     local cfgChecks = {}
     local function createStyledCheckbox(x, y, w, resolveLabel, readOptionValue, writeOptionValue, attachHoverTooltip)
         local themeColor = CreateFrame("CheckButton", nil, windowFrame, "UICheckButtonTemplate")
+        if ns.Skin then ns.Skin.Check(themeColor) end
         themeColor:SetSize(24, 24)
         themeColor:SetPoint("TOPLEFT", x, y)
         local displayText = windowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -369,10 +375,27 @@ function SettingsDialog.buildConfigWindow()
         function() return state.edit end, function(v) ns.SetEditMode(v) end,
         function() return L.TIP_OPT_EDIT end)
 
+    local historyBtn = createStyledButton(232, -250, 180, 22, false, function() ns.ShowEarningsHistory() end)
     local alphaLbl = windowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    alphaLbl:SetPoint("TOPLEFT", 20, -288)
+    createStyledCheckbox(18, -276, 180, function() return L.SETTLEMENT_ENABLE end,
+        function() return ns.db.dungeonSettlement end, ns.SetDungeonSettlementEnabled,
+        function() return L.SETTLEMENT_ENABLE_TIP end)
+    createStyledCheckbox(232, -276, 180, function() return L.SETTLEMENT_USE_AH end,
+        function() return ns.db.settlementAuction end, function(v) ns.db.settlementAuction = v end,
+        function() return L.SETTLEMENT_AH_TIP end)
+    createStyledCheckbox(18, -302, 180, function() return L.FIELD_MAP end,
+        function() return ns.db.fieldMap end, function(v) ns.db.fieldMap = v end,
+        function() return L.FIELD_MAP_TIP end)
+    createStyledCheckbox(232, -302, 180, function() return L.FIELD_UNLOCK end,
+        function() return ns.fieldMapEdit == true end, function(v) ns.fieldMapEdit = v end,
+        function() return L.FIELD_MAP_TIP end)
+    windowFrame:HookScript("OnHide", function()
+        ns.fieldMapEdit = nil
+        if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+    end)
+    alphaLbl:SetPoint("TOPLEFT", 20, -340)
     alphaLbl:SetTextColor(unpack(ROUTE_THEME.muted))
-    local alphaMinus = createStyledButton(125, -284, 22, 20, false, function()
+    local alphaMinus = createStyledButton(125, -336, 22, 20, false, function()
         ns.db.alpha = ns.ClampAlpha(math.floor((ns.db.alpha - 0.1) * 20 + 0.5) / 20)
         ns.ApplyAlpha()
         syncCfg()
@@ -383,7 +406,7 @@ function SettingsDialog.buildConfigWindow()
     alphaVal:SetWidth(42)
     alphaVal:SetJustifyH("CENTER")
     alphaVal:SetTextColor(unpack(ROUTE_THEME.text))
-    local alphaPlus = createStyledButton(191, -284, 22, 20, false, function()
+    local alphaPlus = createStyledButton(191, -336, 22, 20, false, function()
         ns.db.alpha = ns.ClampAlpha(math.floor((ns.db.alpha + 0.1) * 20 + 0.5) / 20)
         ns.ApplyAlpha()
         syncCfg()
@@ -391,9 +414,9 @@ function SettingsDialog.buildConfigWindow()
     alphaPlus.label:SetText("+")
 
     local sizeLbl = windowFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sizeLbl:SetPoint("TOPLEFT", 236, -288)
+    sizeLbl:SetPoint("TOPLEFT", 236, -340)
     sizeLbl:SetTextColor(unpack(ROUTE_THEME.muted))
-    local sizeMinus = createStyledButton(340, -284, 22, 20, false, function()
+    local sizeMinus = createStyledButton(340, -336, 22, 20, false, function()
         ns.db.mapSize = ns.ClampMapSize((ns.db.mapSize or 380) - 40)
         ns.RebuildMap()
         syncCfg()
@@ -404,28 +427,28 @@ function SettingsDialog.buildConfigWindow()
     sizeVal:SetWidth(48)
     sizeVal:SetJustifyH("CENTER")
     sizeVal:SetTextColor(unpack(ROUTE_THEME.text))
-    local sizePlus = createStyledButton(412, -284, 22, 20, false, function()
+    local sizePlus = createStyledButton(412, -336, 22, 20, false, function()
         ns.db.mapSize = ns.ClampMapSize((ns.db.mapSize or 380) + 40)
         ns.RebuildMap()
         syncCfg()
     end)
     sizePlus.label:SetText("+")
 
-    local sec2 = createSectionDivider(-324)
-    local launchMapBtn = createStyledButton(20, -350, 204, 26, false, function()
+    local sec2 = createSectionDivider(-376)
+    local launchMapBtn = createStyledButton(20, -402, 204, 26, false, function()
         ns.ToggleMap()
     end)
-    local goBtn = createStyledButton(236, -350, 204, 26, false, function()
+    local goBtn = createStyledButton(236, -402, 204, 26, false, function()
         ns.StartEntrance(state.viewed or state.current or ns.Dungeons[1])
     end)
-    local resetProgBtn = createStyledButton(20, -384, 204, 26, false, function()
+    local resetProgBtn = createStyledButton(20, -436, 204, 26, false, function()
         ns.ResetProgress(state.current or state.viewed)
     end)
-    local exportBtn = createStyledButton(236, -384, 204, 26, false, function()
+    local exportBtn = createStyledButton(236, -436, 204, 26, false, function()
         ns.ShowExport()
     end)
 
-    local bottomResetBtn = createStyledButton(20, -432, 204, 28, false, function()
+    local bottomResetBtn = createStyledButton(20, -484, 204, 28, false, function()
         ns.db.frames = {}   -- also clears the world map button position (frames.worldMapTools)
         ns.db.worldMapAutoAlign = true
         ns.db.showIcon = true
@@ -461,7 +484,7 @@ function SettingsDialog.buildConfigWindow()
         GameTooltip:Show()
     end)
     bottomResetBtn:HookScript("OnLeave", GameTooltip_Hide)
-    local donateBtn = createStyledButton(236, -432, 204, 28, true, function()
+    local donateBtn = createStyledButton(236, -484, 204, 28, true, function()
         ns.ShowDonate()
     end)
 
@@ -481,6 +504,7 @@ function SettingsDialog.buildConfigWindow()
         subtitleRegion:SetText(L.TAB_ROUTE .. " · " .. L.TAB_QUEST .. " · " .. L.TAB_NOTES)
         sec1:SetText(L.BTN_MENU)
         sec2:SetText(L.SEC_TOOLS or L.TAB_ROUTE)
+        setButtonLabel(historyBtn, L.EARNINGS_HISTORY)
         setButtonLabel(langBtn, L.OPT_LANG:format(L["LANG_" .. (ns.db.lang or "auto")]) .. " ▼")
         for _, themeColor in ipairs(cfgChecks) do
             themeColor.txt:SetText(themeColor.resolveLabel())
@@ -552,6 +576,7 @@ function ns.RegisterOptionsPanel()
         })
         launchBtn:SetBackdropColor(0.24, 0.14, 0.15, 0.96)
         launchBtn:SetBackdropBorderColor(unpack(ROUTE_THEME.accent))
+        if ns.Skin then ns.Skin.Button(launchBtn, "red") end
     end
     local launchLabel = launchBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     launchLabel:SetPoint("CENTER")

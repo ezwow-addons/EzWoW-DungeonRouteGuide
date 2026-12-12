@@ -32,6 +32,7 @@
 ## SavedVariablesPerCharacter: EzWoW_DungeonRouteGuideCharDB
 
 Libs\EzWoWGamePad\GamePad.lua
+Libs\EzWoWSkin\Skin.lua
 Libs\EzWoWShare\Share.lua
 Libs\EzWoWWaypointArrow\WaypointArrow.lua
 Core\Locales.lua
@@ -39,14 +40,17 @@ Core\UIKit.lua
 Core\Init.lua
 Core\WorldMapDock.lua
 Data\DungeonData.lua
+Data\DungeonMembers.lua
 Data\MinimapData.lua
 Data\RoutePaths.lua
 Data\Views3D.lua
 Data\FloorAreas.lua
 Data\LootNames.lua
 Modules\ProgressTracker.lua
+Modules\DungeonSettlement.lua
 Modules\EntranceArrow.lua
 UI\DungeonMapWindow.lua
+UI\DungeonExtras.lua
 UI\Map3D.lua
 UI\LanguageDropdown.lua
 UI\OptionsWindow.lua

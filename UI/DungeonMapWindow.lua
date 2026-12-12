@@ -103,6 +103,7 @@ function DungeonRouteWindow.applyPanelBackdrop(f, a)
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     f:SetBackdropColor(0.071, 0.094, 0.122, a or 0.94)
     f:SetBackdropBorderColor(0.918, 0.514, 0.494, 0.90)
+    if ns.Skin then ns.Skin.Window(f) end
 end
 
 function DungeonRouteWindow.createStyledButton(parent, text, w, tip, onClick)
@@ -117,6 +118,7 @@ function DungeonRouteWindow.createStyledButton(parent, text, w, tip, onClick)
         })
         buttonWidget:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
         buttonWidget:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+        if ns.Skin then ns.Skin.Button(buttonWidget) end
     end
     local labelRegion = buttonWidget:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     labelRegion:SetPoint("CENTER")
@@ -357,6 +359,8 @@ function DungeonRouteWindow.stepTooltip(owner, d, index)
     if step.unconfirmed then kind = kind .. " · " .. L.UNCONFIRMED end
     if step.outside then kind = kind .. " · " .. translationHelper(step.outside) end
     GameTooltip:AddLine(kind, 0.7, 0.7, 0.7)
+    local _, remaining = ns.BossMembers(d, index)
+    if remaining and #remaining > 0 then GameTooltip:AddLine(L.MEMBERS_LEFT:format(table.concat(remaining, ", ")), 1, 0.82, 0.35, true) end
     if step.quest then GameTooltip:AddLine("! " .. L.QUEST_MARK, 1, 0.82, 0) end
     local position = d.bliz and d.bliz.steps and d.bliz.steps[step.id]
     if position and position.candidates then GameTooltip:AddLine(L.PIN_CANDIDATES, 1, 0.75, 0.3, true) end
@@ -549,6 +553,24 @@ function DungeonRouteWindow.selectFloor(d, pageKey)
     end
 end
 
+-- Only unambiguous local evidence identifies where the player actually stands.
+function DungeonRouteWindow.confirmedFloor(d)
+    if d ~= unitState.current or not unitState.area then return end
+    local geo = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
+    local observed = DungeonRouteWindow.learnedSet(d, geo)
+    if observed and observed[unitState.area] == false then return end
+    local learned = DungeonRouteWindow.learnedPage(d, geo, unitState.area)
+    local found
+    for _, page in ipairs(geo.pages or {}) do
+        if DungeonRouteWindow.resolvePageHasArea(page, unitState.area) then
+            if found then return nil end
+            found = page
+        end
+    end
+    if found and learned and found ~= learned then return nil end
+    return found or learned
+end
+
 function DungeonRouteWindow.resolveCurrentPage(d)
     if not DungeonRouteWindow.containsMap(d) then return nil end
     local greenVal = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
@@ -579,8 +601,11 @@ function DungeonRouteWindow.resolveCurrentPage(d)
         local p = DungeonRouteWindow.resolvePageByKey(greenVal, unitState.page)
         if p then return p end
     end
+    if here and allPage and ns.db.autoFloor and not unitState.targetStep then
+        return DungeonRouteWindow.confirmedFloor(d) or allPage
+    end
     if here then
-        
+
         local p = unitState.targetStep and DungeonRouteWindow.resolvePageByKey(greenVal, (DungeonRouteWindow.stepGeo(d, unitState.targetStep)))
         if p then return p end
 
@@ -1975,6 +2000,7 @@ function DungeonRouteWindow.resolveDarkBackdrop(f, a)
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     f:SetBackdropColor(0.114, 0.157, 0.192, a or 0.92)
     f:SetBackdropBorderColor(0.204, 0.298, 0.357, 0.90)
+    if ns.Skin then ns.Skin.Button(f) end
 end
 
 local plotFloors
@@ -2096,6 +2122,7 @@ plotFloors = function(d, page)
     end
     if floorList.d ~= d then floorList:Hide(); floorList.d = d end
     local left, nextPage = DungeonRouteWindow.resolveFloorInfo(d)
+    local current = DungeonRouteWindow.confirmedFloor(d)
     local entryIndex, nextName = 1, nil
     for entryKey, p in ipairs(pages) do
         if p == page then entryIndex = entryKey end
@@ -2173,6 +2200,7 @@ plotFloors = function(d, page)
             rowEntry.text:SetText((p == page and "|cff55ff55> |r" or "") .. entryKey .. ". " .. DungeonRouteWindow.resolvePageName(p, entryKey))
             if p == page then rowEntry.text:SetTextColor(1, 0.82, 0) else rowEntry.text:SetTextColor(1, 1, 1) end
             local tag = {}
+            if p == current then tag[#tag + 1] = L.FLOOR_HERE end
             if p.key == nextPage then tag[#tag + 1] = "|cffea837e" .. L.AREA_NEXT .. "|r" end
             if left[p.key] then tag[#tag + 1] = L.AREA_LEFT:format(left[p.key]) end
             rowEntry.tag:SetText(table.concat(tag, " · "))
@@ -2243,6 +2271,7 @@ function DungeonRouteWindow.createPrimaryWidget()
         titleBtn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         titleBtn:SetBackdropColor(0.114, 0.157, 0.192, 0.94)
         titleBtn:SetBackdropBorderColor(0.918, 0.514, 0.494, 0.90)
+        if ns.Skin then ns.Skin.Button(titleBtn) end
     end
     local arrow = titleBtn:CreateTexture(nil, "ARTWORK")
     arrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
@@ -2414,7 +2443,9 @@ end
 local lootTipOwner = nil
 
 local function addLootLines(tip, btn)
-    if btn.from == "world" then
+    if btn.from == "worldBonus" then
+        tip:AddLine(L.SRC_WORLD_BONUS, 0.75, 0.75, 0.75, true)
+    elseif btn.from == "world" then
         tip:AddLine(L.SRC_WORLD, 0.75, 0.75, 0.75, true)
     elseif type(btn.from) == "table" then
         tip:AddLine(L.SRC_FROM, 1, 0.82, 0)
@@ -2457,6 +2488,7 @@ function DungeonRouteWindow.resolveLootOnEnter(self)
 end
 
 function DungeonRouteWindow.resolveSourceText(from)
+    if from == "worldBonus" then return L.SRC_WORLD_BONUS end
     if from == "world" then return L.SRC_WORLD end
     if type(from) ~= "table" or not from[1] then return nil end
     local stateFlag = ("%s %.1f%%"):format(translationHelper(from[1].n), from[1].r)
@@ -2662,7 +2694,8 @@ function plotCard(d)
         cardLayout.lootLabel:SetText(L.LOOT .. (#ids > 0 and (" (%d)"):format(#ids) or ""))
     end
     local from = radioOptionGroup and radioOptionGroup.from
-    local rowH = from and 30 or 21
+    local world = not radioOptionGroup and step and step.lootWorld
+    local rowTop = 0
     local settled, grandTotal, missing = ns.ItemProgress(ids)
     local loading = settled < grandTotal
     if loading then
@@ -2691,7 +2724,8 @@ function plotCard(d)
     for entryKey, entityID in ipairs(ids) do
         local rowEntry = DungeonRouteWindow.resolveCardRow(entryKey)
         rowEntry.id = entityID
-        rowEntry.from = from and from[entityID]
+        rowEntry.from = world and world[entityID] and "worldBonus" or (from and from[entityID])
+        local rowH = (from or rowEntry.from) and 30 or 21
         local stateEntry = DungeonRouteWindow.resolveSourceText(rowEntry.from)
         rowEntry:SetHeight(rowH)
         rowEntry.name:ClearAllPoints()
@@ -2706,15 +2740,17 @@ function plotCard(d)
         rowEntry.name:SetText(displayName and (ns.QualityHex(priorityQueue) .. displayName .. "|r")
             or ("|cff888888" .. (missingItem and L.ITEM_MISSING or L.LOADING) .. "|r"))
         rowEntry:ClearAllPoints()
-        rowEntry:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 0, -(entryKey - 1) * rowH)
+        rowEntry:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 0, -rowTop)
+        rowTop = rowTop + rowH
         rowEntry:Show()
         shown = entryKey
     end
     for subIndex = shown + 1, #cardRows do cardRows[subIndex]:Hide() end
     cardLayout.more:ClearAllPoints()
-    cardLayout.more:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 2, -2 - shown * rowH)
-    cardLayout.more:SetText(#ids == 0 and L.NO_LOOT or (missing > 0 and L.ITEMS_MISSING:format(missing) or ""))
-    cardLayout.content:SetHeight(math.max(10, shown * rowH + (missing > 0 and 18 or 4)))
+    cardLayout.more:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 2, -2 - rowTop)
+    local empty = not radioOptionGroup and step and step.lootPending and L.PENDING_LOOT or L.NO_LOOT
+    cardLayout.more:SetText(#ids == 0 and empty or (missing > 0 and L.ITEMS_MISSING:format(missing) or ""))
+    cardLayout.content:SetHeight(rowTop + ((#ids == 0 or missing > 0) and 18 or 4))
 end
 
 -----------------------------------------------------------------------------
@@ -2834,6 +2870,11 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
                 matchRef.text:SetText(bnVal and tostring(bnVal) or "")
                 if not bnVal and icVal then matchRef.icon:SetTexture(icVal); matchRef.icon:Show() else matchRef.icon:Hide() end
                 matchRef.badge:SetShown(presentBadge); matchRef.badgeText:SetShown(presentBadge)
+            end
+            local members = ns.BossMembers(d, index)
+            if members and not done then
+                matchRef.num:SetText("|cffffd460" .. members .. "|r")
+                matchRef.num:Show()
             end
             matchRef.check:SetShown(done)
             local hasNext2 = (index == nextIndex) or (unitState.targetStep == index and unitState.current == d)
@@ -3014,28 +3055,28 @@ function DungeonRouteWindow.plotMasks(page, sc)
     for subIndex = entryKey + 1, #masks do masks[subIndex].outer:Hide(); masks[subIndex].inner:Hide() end
 end
 
-function DungeonRouteWindow.resolveTileSet(page)
+function DungeonRouteWindow.resolveTileSet(page, probe)
+    probe = probe or tiles[1]
     if page.set ~= nil then return page.set or nil end
     page.set = false
     if page.img then page.set = page.img; return page.set end      
     if page.grid then
         if #page.grid.tiles == 0 then return nil end
         for _, tile in ipairs(page.grid.tiles) do
-            local isCallOk, loaded = pcall(tiles[1].SetTexture, tiles[1], tile[1])
+            local isCallOk, loaded = pcall(probe.SetTexture, probe, tile[1])
             if not isCallOk or loaded == false then return nil end
         end
         page.set = page.grid
         return page.set
     end
     for _, set in ipairs(page.tiles) do
-        local isCallOk, loaded = pcall(tiles[1].SetTexture, tiles[1], set[1])
+        local isCallOk, loaded = pcall(probe.SetTexture, probe, set[1])
         if isCallOk and loaded ~= false then page.set = set; break end
     end
     return page.set or nil
 end
 
-function DungeonRouteWindow.plotTiles(page, sc)
-    local set = page and (page.tiles or page.grid or page.img) and DungeonRouteWindow.resolveTileSet(page)
+function DungeonRouteWindow.drawTileLayer(page, set, view, sc, canvasFrame, map2DLayer, tiles)
     local nodeEntry = 0
     local function put(file, tx, ty, size, layer, th, border, fileSize)
         local twVal = size
@@ -3075,6 +3116,11 @@ function DungeonRouteWindow.plotTiles(page, sc)
     end
     for entryKey = nodeEntry + 1, #tiles do tiles[entryKey]:Hide() end
     return set ~= nil
+end
+
+function DungeonRouteWindow.plotTiles(page, sc)
+    local set = page and (page.tiles or page.grid or page.img) and DungeonRouteWindow.resolveTileSet(page)
+    return DungeonRouteWindow.drawTileLayer(page, set, view, sc, canvasFrame, map2DLayer, tiles)
 end
 
 -- Drawn map pages carry an empty title banner: put the dungeon name on it in the client language.
@@ -3144,6 +3190,204 @@ end
 -- that changes floor is one entry per page. Legs to finished steps are dim, the leg to the next step is bright with
 -- direction marks, later legs are softer. Drawn under the step marks; the header button "Path" hides it.
 -----------------------------------------------------------------------------
+do
+local W = DungeonRouteWindow
+-- Room names only identify small, unambiguous areas with a mapped landmark.
+local rooms = {
+    dm = { s4 = { "Goblin Foundry", "고블린 주물 공장" } },
+    sfk = { s12 = { "Arugal's Chamber", "아루갈의 방" } },
+    st = { s9 = { "Chamber of the Dreamer", "꿈꾸는 자의 방" } },
+    brd = {
+        s12 = { "The Black Vault", "검은 금고" },
+        s20 = { "The Grim Guzzler", "험상궂은 주정뱅이 선술집" },
+        s26 = { "The Lyceum", "훈련강당" },
+        s27 = { "The Iron Hall", "철의 전당" },
+        s28 = { "The Imperial Seat", "옥좌" },
+    },
+    ["barrow-deeps"] = { s3 = { "Silken Hollow", "비단결 공동" } },
+    ["hyjal-summit"] = {
+        s6 = { "The Sunken Monolith", "가라앉은 비석" },
+        s7 = { "Burial Chamber", "매장실" },
+        s13 = { "Dreambound Pinnacle", "Pinnacle of the Dream", "꿈결속 최정상" },
+    },
+}
+local function roomIndex(d, area)
+    local found
+    local known = rooms[d.key]
+    for i, step in ipairs(d.steps) do
+        local point = d.bliz and d.bliz.steps and d.bliz.steps[step.id]
+        local names = known and known[step.id]
+        if point and point.source == "wmo-area" then names = step.name end
+        local hit
+        if names then
+            for _, name in pairs(names) do
+                if ns.Normalize(name) == area then hit = true; break end
+            end
+        end
+        if not hit and ns.BossAreas and ns.BossAreas.stepArea then
+            hit = ns.Normalize(ns.BossAreas.stepArea(d, step)) == area
+        end
+        if hit then
+            if found or not point or not point.pos or point.alt then return end
+            found = i
+        end
+    end
+    return found
+end
+
+-- Cache only the current area, including misses. 3D rotation and 2D
+-- zooming should not keep scanning the boss area history.
+local cache = {}
+function W.playerEstimate(d)
+    local loc = ns and ns.PlayerLocation
+    if not loc or not loc.enabled(d) or ns.state.edit or ns.db.showPath == false then return end
+    local geo = W.resolveDungeonFloorGeometry(d)
+    if geo ~= d.bliz then return end
+    local area = ns.state.area
+    if not area and not loc.near and not loc.plate then return end
+    local version, now = ns.BossAreas and ns.BossAreas.version, GetTime()
+    local learned = W.learnedSet(d, geo)
+    local observed = learned and learned[area]
+    if d ~= cache.d or area ~= cache.area or version ~= cache.version or observed ~= cache.observed
+        or now < cache.time or now - cache.time > 60 then
+        cache.d, cache.area, cache.version, cache.observed, cache.time = d, area, version, observed, now
+        cache.index, cache.floor = nil, nil
+        if area then
+            cache.floor = W.confirmedFloor(d)
+            local ambiguous = observed == false
+            if not cache.floor then
+                for _, p in ipairs(geo.pages) do
+                    if W.resolvePageHasArea(p, area) then ambiguous = true; break end
+                end
+            end
+            if not ambiguous then cache.index = roomIndex(d, area) end
+        end
+    end
+    local index = loc.near or cache.index or loc.plate
+    if not index then return end
+    local key, pos, alt = W.stepGeo(d, index)
+    if pos and not alt and (not cache.floor or cache.floor.key == key) then
+        return index, loc.near == index
+    end
+end
+
+-- Anchor the estimate to a real waypoint before projecting it. Two routes
+-- can appear to cross in the 3D camera even when they are on different floors.
+local match = {}
+local function matchWaypoint(legs, page, scene, id, pos, limit)
+    local stride = scene and 3 or 2
+    local best, at, nearest
+    local maxDist = limit * limit
+    for _, leg in ipairs(legs) do
+        if scene or leg.page == page.key then
+            local points = scene and leg.p or leg.pts
+            if points and #points >= stride * 2 then
+                -- Most landmarks end a leg. Some are only the start of
+                -- the following leg or a waypoint in a shared room.
+                local last = #points - stride + 1
+                local function distance(j)
+                    local dx, dy = points[j] - pos[1], points[j + 1] - pos[2]
+                    local dz = scene and points[j + 2] - pos[3] or 0
+                    return dx * dx + dy * dy + dz * dz
+                end
+                if leg.to == id and distance(last) <= maxDist then
+                    return leg, last
+                end
+                for j = 1, last, stride do
+                    local dist = distance(j)
+                    if dist <= maxDist and (not nearest or dist < nearest) then
+                        best, at, nearest = leg, j, dist
+                    end
+                end
+            end
+        end
+    end
+    return best, at
+end
+
+function W.routeEstimate(d, legs, page, scene)
+    local index, close = W.playerEstimate(d)
+    if not index then return end
+    local id = d.steps[index].id
+    local pos, span
+    if scene then
+        pos, span = scene.marks[id], 2 * scene.half
+    else
+        local key, point = W.stepOn(d, index, page.key)
+        if key ~= page.key then return end
+        pos, span = point, W.viewOf(page)[4]
+    end
+    if not pos then return end
+    -- One cached match, independent of pan, zoom, camera rotation or selection.
+    if legs ~= match.legs or page ~= match.page or scene ~= match.scene or id ~= match.id
+        or pos[1] ~= match.x or pos[2] ~= match.y or pos[3] ~= match.z then
+        match.legs, match.page, match.scene, match.id = legs, page, scene, id
+        match.x, match.y, match.z = pos[1], pos[2], pos[3]
+        match.leg, match.at = matchWaypoint(legs, page, scene, id, pos, span * 10 / 380)
+    end
+    if not match.leg then return end
+    local p, j = scene and match.leg.p or match.leg.pts, match.at
+    return { leg = match.leg, x = p[j], y = p[j + 1], z = scene and p[j + 2],
+             close = close, radius = close and 19 or 31 }
+end
+
+-- Record only the actually drawn pieces of the matched leg, after clipping,
+-- smoothing and lane separation. Keep the original clicks and moving dots.
+function W.collectEstimate(trail, x0, y0, x1, y1, dashed)
+    local x, y, r = trail.x, trail.y, trail.radius + 6
+    if (x0 < x - r and x1 < x - r) or (x0 > x + r and x1 > x + r)
+        or (y0 < y - r and y1 < y - r) or (y0 > y + r and y1 > y + r) then return end
+    local dx, dy, n = x1 - x0, y1 - y0, #trail
+    local sq = dx * dx + dy * dy
+    if sq < 0.0001 then return end
+    trail[n+1], trail[n+2], trail[n+3], trail[n+4] = x0, y0, x1, y1
+    if dashed then
+        trail.dash = trail.dash or {}
+        trail.dash[n+1] = true
+    end
+    local t = math.max(0, math.min(1, ((x - x0) * dx + (y - y0) * dy) / sq))
+    local px, py = x0 + t * dx, y0 + t * dy
+    local dist = (px - x)^2 + (py - y)^2
+    if dist <= 36 and (not trail.best or dist < trail.best) then
+        trail.best, trail.first, trail.px, trail.py = dist, n + 1, px, py
+    end
+end
+
+local edge, near, area, core = {0.01, 0.12, 0.16}, {0.05, 1, 0.87}, {0.14, 0.89, 0.83}, {0.9, 1, 1}
+function W.paintEstimate(trail, put)
+    if not trail or not trail.first then return end
+    -- Walk a fixed screen length along the line. Never join gaps, cover a
+    -- portal connector, or paint a neighbouring lane at an intersection.
+    for direction = -1, 1, 2 do
+        local j, left, x, y = trail.first, trail.radius, trail.px, trail.py
+        while left > 0 and trail[j] do
+            local dest = direction == 1 and j + 2 or j
+            local dx, dy = trail[dest] - x, trail[dest + 1] - y
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len > 0.01 then
+                local f = math.min(1, left / len)
+                local bx, by = x + dx * f, y + dy * f
+                put(x, y, bx, by, 9, edge, 0.94, 3)
+                put(x, y, bx, by, 6, trail.close and near or area, trail.close and 1 or 0.85, 4)
+                if trail.close then put(x, y, bx, by, 2, core, 1, 5) end
+                x, y, left = bx, by, left - len
+            end
+            local previous = j
+            j = j + 4 * direction
+            local start = direction == 1 and j or j + 2
+            if not trail[start] or left <= 0 then break end
+            local gap = math.sqrt((trail[start] - x)^2 + (trail[start + 1] - y)^2)
+            if gap > 0.01 then
+                -- Count the dash spacing without painting across the blank pixels.
+                if not (trail.dash and (trail.dash[previous] or trail.dash[j])) or gap > trail.dashOff + 0.01 then break end
+                left = left - gap
+            end
+            x, y = trail[start], trail[start+1]
+        end
+    end
+end
+end
+
 local pathLines = {}
 local MIN_SEG_PX = 2        -- route line pieces shorter than this on screen are merged with the next one
 local DASH_ON, DASH_OFF = 6, 4   -- screen px of a dash and of the space after it (ground the map does not draw)
@@ -3482,6 +3726,11 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
     local legs = page and not page.flow and DungeonRouteWindow.pathLegs(d)
     local flowSegs, flowTotal, flowCol = {}, 0, nil
     local pieces = {}
+    local trail = legs and DungeonRouteWindow.routeEstimate and DungeonRouteWindow.routeEstimate(d, legs, page)
+    if trail then
+        trail.x, trail.y = (trail.x - view[1]) * sc, -(trail.y - view[2]) * sc
+        if trail.x < 0 or trail.y > 0 or trail.x > view[3] * sc or -trail.y > view[4] * sc then trail = nil end
+    end
     local function queue(ax, ay, bx, by, style, dashed, bridge)
         ax, ay, bx, by = DungeonRouteWindow.clipToView(ax, ay, bx, by)
         if not ax then return end
@@ -3509,6 +3758,7 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                 local col = done and PATH_DONE or DungeonRouteWindow.pathColor(i)
                 local style = { step = i, done = done, current = current, col = col,
                                 alpha = done and 0.22 or (current and 0.95 or 0.55), width = current and 4 or 2 }
+                if trail and trail.leg == leg then style.trail = trail end
                 -- The dashed connector is a hint for a route that leaves this map and returns to it.
                 local was = lastEnd[leg.to]
                 if was and not leg.noGapConnector then
@@ -3563,8 +3813,13 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
                 local current = math.max(0, t0)
                 local t1 = math.min(len, t0 + DASH_ON)
                 if t1 > current then
-                    put(x0 + ux * current, y0 + uy * current, x0 + ux * t1, y0 + uy * t1,
-                        p.skipLanes and math.max(2, width - 1) or width, col, alpha, 2)
+                    local ax, ay = x0 + ux * current, y0 + uy * current
+                    local bx, by = x0 + ux * t1, y0 + uy * t1
+                    put(ax, ay, bx, by, p.skipLanes and math.max(2, width - 1) or width, col, alpha, 2)
+                    if style.trail and not p.skipLanes then
+                        style.trail.dashOff = DASH_OFF
+                        DungeonRouteWindow.collectEstimate(style.trail, ax, ay, bx, by, true)
+                    end
                 end
                 t0 = t0 + DASH_ON + DASH_OFF
             end
@@ -3572,6 +3827,7 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
         else
             if not style.done then put(x0, y0, x1, y1, width + 2, outline, alpha * 0.55, 1) end
             put(x0, y0, x1, y1, width, col, alpha, 2)
+            if style.trail then DungeonRouteWindow.collectEstimate(style.trail, x0, y0, x1, y1) end
         end
         if style.current then
             flowSegs[#flowSegs + 1] = { x0 = x0, y0 = y0, ux = dx / len, uy = dy / len, len = len, cum = flowTotal }
@@ -3579,6 +3835,7 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
             flowCol = col
         end
     end)
+    if trail then DungeonRouteWindow.paintEstimate(trail, put) end
     for i = n + 1, #pathLines do pathLines[i]:Hide() end
     pathHits.n = nh
     pathFlow = flowCol and { segs = flowSegs, total = flowTotal,
@@ -3974,7 +4231,7 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
             elseif step.optional then rowEntry.name:SetTextColor(0.82, 0.7, 1)
             else rowEntry.name:SetTextColor(1, 1, 1) end
             rowEntry.group = nil
-            local tagText = DungeonRouteWindow.resolveRowTag(step, d, index)
+            local tagText = ns.BossMembers(d, index) or DungeonRouteWindow.resolveRowTag(step, d, index)
             rowEntry.tag:SetWidth(0)
             rowEntry.tag:SetText(tagText)
             local tagWidth = tagText ~= "" and math.min(92, math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 36)) + 4) or 0
@@ -4135,8 +4392,12 @@ function DungeonRouteWindow.plotNotes(d)
     for _,connection in ipairs(d.routeConnections or {}) do
         parts[#parts + 1] = translationHelper(connection.text)
     end
-    if d.entrance then
-        parts[#parts + 1] = ("|cff4fd96f%s|r %s (%.1f, %.1f)"):format(L.LEG_ENTRANCE, translationHelper(d.entrance.zone), d.entrance.x, d.entrance.y)
+    local first, other = ns.GetDungeonEntrances(d)
+    for _, e in ipairs({ first, other }) do
+        local label = d.alternateEntrance and translationHelper(ns.EntranceName(d, e)) or L.LEG_ENTRANCE
+        local line = ("|cff4fd96f%s|r %s (%.1f, %.1f)"):format(label, translationHelper(e.zone), e.x, e.y)
+        if e.note then line = line .. "\n" .. translationHelper(e.note) end
+        parts[#parts + 1] = line
     end
     DungeonRouteWindow.plotLoot(nil)
 
@@ -4232,6 +4493,9 @@ function ns.RefreshMap(mapOnly)
         tabRoute:SetAlpha((tab ~= "quest" and tab ~= "notes") and 1 or 0.55)
         tabQuest:SetAlpha(tab == "quest" and 1 or 0.55)
         tabNotes:SetAlpha(tab == "notes" and 1 or 0.55)
+        if ns.Skin then ns.Skin.Select(tabRoute, tab ~= "quest" and tab ~= "notes") end
+        if ns.Skin then ns.Skin.Select(tabQuest, tab == "quest") end
+        if ns.Skin then ns.Skin.Select(tabNotes, tab == "notes") end
     end
     -- Window opacity also affects the 3D background, so the 2D surface must be hidden at its parent.
     if is3D and map2DLayer:IsShown() then DungeonRouteWindow.dismissMapLayer() end
@@ -4279,6 +4543,13 @@ function ns.RefreshMap(mapOnly)
     local parts = {}
     if unitState.edit then parts[#parts + 1] = "|cffff5555EDIT|r" end
     if unitState.current ~= d then parts[#parts + 1] = L.BROWSE_ONLY end
+    if unitState.current == d and page and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) > 1 then
+        local floor = DungeonRouteWindow.confirmedFloor(d)
+        parts[#parts + 1] = floor and (L.FLOOR_HERE .. " " .. translationHelper(floor.name or floor.key)) or L.FLOOR_UNKNOWN
+        local _, target = DungeonRouteWindow.resolveFloorInfo(d)
+        local goal = DungeonRouteWindow.resolvePageByKey(DungeonRouteWindow.resolveDungeonFloorGeometry(d), target)
+        if goal then parts[#parts + 1] = L.FLOOR_GOAL .. " " .. translationHelper(goal.name or goal.key) end
+    end
     if page and page.schematic then parts[#parts + 1] = L.SCHEMATIC end
     if page and page.flow then parts[#parts + 1] = L.FLOW_ONLY end
     if page and page.partial then parts[#parts + 1] = L.PARTIAL_MINIMAP end
