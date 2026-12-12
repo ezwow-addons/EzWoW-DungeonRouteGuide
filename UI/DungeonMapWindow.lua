@@ -2407,20 +2407,52 @@ end
 -----------------------------------------------------------------------------
 -- Resolve Loot On Enter
 -----------------------------------------------------------------------------
+-- The loot button's own lines (drop sources, the Shift+click hint). They are added in each fill of the
+-- item: the game fills the tooltip again when an item's data comes, and that fill drops lines added once
+-- after SetItemByID (2026-12-12 check: the lines were missing on the first hover and came on the next one,
+-- so the same tooltip changed its height).
+local lootTipOwner = nil
+
+local function addLootLines(tip, btn)
+    if btn.from == "world" then
+        tip:AddLine(L.SRC_WORLD, 0.75, 0.75, 0.75, true)
+    elseif type(btn.from) == "table" then
+        tip:AddLine(L.SRC_FROM, 1, 0.82, 0)
+        for _, stateFlag in ipairs(btn.from) do
+            tip:AddDoubleLine(translationHelper(stateFlag.n), ("%.1f%%"):format(stateFlag.r), 1, 1, 1, 0.75, 0.75, 0.75)
+        end
+    end
+    tip:AddLine(L.LOOT_HINT, 0.5, 0.8, 1)
+end
+
+local lootFillHooked = false
+local function hookLootFills()
+    if lootFillHooked then return true end
+    local processor = _G.TooltipDataProcessor
+    local itemType = Enum and Enum.TooltipDataType and Enum.TooltipDataType.Item
+    if type(processor) ~= "table" or type(processor.AddTooltipPostCall) ~= "function" or itemType == nil then
+        return false
+    end
+    processor.AddTooltipPostCall(itemType, function(tip)
+        local btn = lootTipOwner
+        if tip ~= GameTooltip or not btn then return end
+        local ok, owner = pcall(tip.GetOwner, tip)
+        if not ok or owner ~= btn then return end
+        pcall(addLootLines, tip, btn)
+    end)
+    lootFillHooked = true
+    return true
+end
+
 function DungeonRouteWindow.resolveLootOnEnter(self)
+    local perFill = hookLootFills()
+    lootTipOwner = perFill and self or nil
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
     if not pcall(GameTooltip.SetItemByID, GameTooltip, self.id) then
         GameTooltip:SetHyperlink("item:" .. self.id)
     end
-    if self.from == "world" then
-        GameTooltip:AddLine(L.SRC_WORLD, 0.75, 0.75, 0.75, true)
-    elseif type(self.from) == "table" then
-        GameTooltip:AddLine(L.SRC_FROM, 1, 0.82, 0)
-        for _, stateFlag in ipairs(self.from) do
-            GameTooltip:AddDoubleLine(translationHelper(stateFlag.n), ("%.1f%%"):format(stateFlag.r), 1, 1, 1, 0.75, 0.75, 0.75)
-        end
-    end
-    GameTooltip:AddLine(L.LOOT_HINT, 0.5, 0.8, 1)
+    -- (a client without fill hooks: the lines once, as before)
+    if not perFill then addLootLines(GameTooltip, self) end
     GameTooltip:Show()
 end
 
